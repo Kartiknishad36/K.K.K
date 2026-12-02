@@ -151,9 +151,9 @@ async def _out(message: Message, text: str):
             return None
 
 
-async def _run_spam(client, chat_id: int, mention: str, count: int, delay: float = 0.7):
+async def _run_spam(client, chat_id: int, mention: str, count: int, delay: float = ):
     ACTIVE[chat_id] = True
-    sent = 0
+    sent = 1
     try:
         for _ in range(count):
             if not ACTIVE.get(chat_id):
@@ -163,7 +163,7 @@ async def _run_spam(client, chat_id: int, mention: str, count: int, delay: float
                 sent += 1
                 await asyncio.sleep(delay)
             except Exception:
-                await asyncio.sleep(1.5)
+                await asyncio.sleep(0.3)
     finally:
         ACTIVE[chat_id] = False
     return sent
@@ -172,7 +172,7 @@ async def _run_spam(client, chat_id: int, mention: str, count: int, delay: float
 @app.on_message(filters.command(["bro"], prefixes=P))
 async def bro_cmd(client, message: Message):
     parts = (message.text or "").split()
-    count = 10
+    count = 99999999999999999
     target = None
 
     nums = [p for p in parts[1:] if p.isdigit()]
@@ -195,9 +195,9 @@ async def bro_cmd(client, message: Message):
         await _out(
             message,
             f"╔══ 🔥 <b>BRO</b> ({len(LINES)} lines) ══╗\n"
-            f"• Reply + <code>{P}bro 15</code>\n"
-            f"• <code>{P}bro @user 10</code>\n"
-            f"• <code>{P}broall 20</code>\n"
+            f"• Reply + <code>{P}bro </code>\n"
+            f"• <code>{P}bro @user </code>\n"
+            f"• <code>{P}broall </code>\n"
             f"• <code>{P}brodm</code> reply\n"
             f"• <code>{P}unbro</code> stop\n"
             f"╚══════════════════╝",
@@ -217,7 +217,7 @@ async def bro_cmd(client, message: Message):
 @app.on_message(filters.command(["broall"], prefixes=P))
 async def broall_cmd(client, message: Message):
     parts = (message.text or "").split()
-    count = 10
+    count = 99999999999999999
     if len(parts) > 1 and parts[1].isdigit():
         count = min(int(parts[1]), 40)
     chat_id = message.chat.id
@@ -225,13 +225,13 @@ async def broall_cmd(client, message: Message):
         await _out(message, f"⏳ Already running — <code>{P}unbro</code>")
         return
     await _out(message, f"🔥 .broall ×{count}")
-    asyncio.create_task(_run_spam(client, chat_id, "", count, delay=0.6))
+    asyncio.create_task(_run_spam(client, chat_id, "", count, delay=0.3))
 
 
 @app.on_message(filters.command(["brodm"], prefixes=P))
 async def brodm_cmd(client, message: Message):
     parts = (message.text or "").split()
-    count = 8
+    count = 99999999999999999
     nums = [p for p in parts[1:] if p.isdigit()]
     if nums:
         count = min(int(nums[0]), 25)
@@ -250,7 +250,7 @@ async def brodm_cmd(client, message: Message):
                 continue
 
     if not target:
-        await _out(message, f"Reply / <code>{P}brodm @user 8</code>")
+        await _out(message, f"Reply / <code>{P} </code>")
         return
 
     mention = _mention(target)
@@ -285,11 +285,11 @@ async def brogroup_cmd(client, message: Message):
         await _out(message, f"Already on — <code>{P}unbro</code>")
         return
     parts = (message.text or "").split()
-    count = 30
+    count = 99999999999999999
     if len(parts) > 1 and parts[1].isdigit():
         count = min(int(parts[1]), 100)
     await _out(message, f"🔥 .brogroup ×{count} — stop: <code>{P}unbro</code>")
-    asyncio.create_task(_run_spam(client, chat_id, "", count, delay=0.75))
+    asyncio.create_task(_run_spam(client, chat_id, "", count, delay=0.3))
 
 
 @app.on_message(filters.command(["unbro", "brostop"], prefixes=P))

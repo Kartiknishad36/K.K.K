@@ -96,7 +96,6 @@ _BASE = [
 
 
 def _load_extra() -> list:
-    """Optional JSON packs next to this file — silent load, no log spam."""
     lines = list(_BASE)
     try:
         import json
@@ -151,7 +150,7 @@ async def _out(message: Message, text: str):
             return None
 
 
-async def _run_spam(client, chat_id: int, mention: str, count: int, delay: float = ):
+async def _run_spam(client, chat_id: int, mention: str, count: int, delay: float = 0.35):
     ACTIVE[chat_id] = True
     sent = 1
     try:
@@ -172,7 +171,7 @@ async def _run_spam(client, chat_id: int, mention: str, count: int, delay: float
 @app.on_message(filters.command(["bro"], prefixes=P))
 async def bro_cmd(client, message: Message):
     parts = (message.text or "").split()
-    count = 99999999999999999
+    count = 10
     target = None
 
     nums = [p for p in parts[1:] if p.isdigit()]
@@ -195,9 +194,9 @@ async def bro_cmd(client, message: Message):
         await _out(
             message,
             f"╔══ 🔥 <b>BRO</b> ({len(LINES)} lines) ══╗\n"
-            f"• Reply + <code>{P}bro </code>\n"
-            f"• <code>{P}bro @user </code>\n"
-            f"• <code>{P}broall </code>\n"
+            f"• Reply + <code>{P}bro</code>\n"
+            f"• <code>{P}bro @user 5</code>\n"
+            f"• <code>{P}broall 5</code>\n"
             f"• <code>{P}brodm</code> reply\n"
             f"• <code>{P}unbro</code> stop\n"
             f"╚══════════════════╝",
@@ -217,7 +216,7 @@ async def bro_cmd(client, message: Message):
 @app.on_message(filters.command(["broall"], prefixes=P))
 async def broall_cmd(client, message: Message):
     parts = (message.text or "").split()
-    count = 99999999999999999
+    count = 10
     if len(parts) > 1 and parts[1].isdigit():
         count = min(int(parts[1]), 40)
     chat_id = message.chat.id
@@ -231,7 +230,7 @@ async def broall_cmd(client, message: Message):
 @app.on_message(filters.command(["brodm"], prefixes=P))
 async def brodm_cmd(client, message: Message):
     parts = (message.text or "").split()
-    count = 99999999999999999
+    count = 10
     nums = [p for p in parts[1:] if p.isdigit()]
     if nums:
         count = min(int(nums[0]), 25)
@@ -250,7 +249,7 @@ async def brodm_cmd(client, message: Message):
                 continue
 
     if not target:
-        await _out(message, f"Reply / <code>{P} </code>")
+        await _out(message, f"Reply / <code>{P}brodm @user</code>")
         return
 
     mention = _mention(target)
@@ -285,7 +284,7 @@ async def brogroup_cmd(client, message: Message):
         await _out(message, f"Already on — <code>{P}unbro</code>")
         return
     parts = (message.text or "").split()
-    count = 99999999999999999
+    count = 10
     if len(parts) > 1 and parts[1].isdigit():
         count = min(int(parts[1]), 100)
     await _out(message, f"🔥 .brogroup ×{count} — stop: <code>{P}unbro</code>")

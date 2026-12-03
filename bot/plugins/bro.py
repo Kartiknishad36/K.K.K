@@ -171,7 +171,7 @@ async def _run_spam(client, chat_id: int, mention: str, count: int, delay: float
 @app.on_message(filters.command(["bro"], prefixes=P))
 async def bro_cmd(client, message: Message):
     parts = (message.text or "").split()
-    count = 10
+    count = 199999999999999999
     target = None
 
     nums = [p for p in parts[1:] if p.isdigit()]
@@ -216,7 +216,7 @@ async def bro_cmd(client, message: Message):
 @app.on_message(filters.command(["broall"], prefixes=P))
 async def broall_cmd(client, message: Message):
     parts = (message.text or "").split()
-    count = 10
+    count = 99999999999999999
     if len(parts) > 1 and parts[1].isdigit():
         count = min(int(parts[1]), 40)
     chat_id = message.chat.id
@@ -230,7 +230,7 @@ async def broall_cmd(client, message: Message):
 @app.on_message(filters.command(["brodm"], prefixes=P))
 async def brodm_cmd(client, message: Message):
     parts = (message.text or "").split()
-    count = 10
+    count = 99999999999999999
     nums = [p for p in parts[1:] if p.isdigit()]
     if nums:
         count = min(int(nums[0]), 25)
@@ -284,7 +284,7 @@ async def brogroup_cmd(client, message: Message):
         await _out(message, f"Already on — <code>{P}unbro</code>")
         return
     parts = (message.text or "").split()
-    count = 10
+    count = 99999999999999999
     if len(parts) > 1 and parts[1].isdigit():
         count = min(int(parts[1]), 100)
     await _out(message, f"🔥 .brogroup ×{count} — stop: <code>{P}unbro</code>")

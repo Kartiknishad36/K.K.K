@@ -1,6 +1,7 @@
 """
 🛡️ DM Permit — 3 warns → report + block
 .approve .disapprove .pmpermit .pmwarns
+Noreply users silently ignored.
 """
 from pyrogram import filters
 from pyrogram.types import Message
@@ -13,6 +14,16 @@ PM_ON = True
 WARN_COUNT = {}
 MAX_WARN = 3
 
+
+def _is_noreply(uid: int) -> bool:
+    try:
+        from bot.plugins.noreply import is_noreply
+
+        return is_noreply(uid)
+    except Exception:
+        return False
+
+
 async def _out(message, text):
     try:
         return await message.reply_text(text)
@@ -21,6 +32,7 @@ async def _out(message, text):
             return await message.edit_text(text)
         except Exception:
             return None
+
 
 @app.on_message(filters.command(["approve", "a"], prefixes=P))
 async def approve_cmd(client, message: Message):
@@ -39,7 +51,16 @@ async def approve_cmd(client, message: Message):
         return
     APPROVED.add(uid)
     WARN_COUNT.pop(uid, None)
+    try:
+        from bot.plugins.noreply import NOREPLY, _save
+
+        if uid in NOREPLY:
+            NOREPLY.discard(uid)
+            _save()
+    except Exception:
+        pass
     await _out(message, f"✅ <b>Approved</b>\n🆔 <code>{uid}</code>")
+
 
 @app.on_message(filters.command(["disapprove", "da", "unapprove"], prefixes=P))
 async def disapprove_cmd(client, message: Message):
@@ -57,6 +78,7 @@ async def disapprove_cmd(client, message: Message):
     APPROVED.discard(uid)
     await _out(message, f"🚫 <b>Disapproved</b>\n🆔 <code>{uid}</code>")
 
+
 @app.on_message(filters.command(["pmpermit"], prefixes=P))
 async def pmpermit_toggle(client, message: Message):
     global PM_ON
@@ -67,7 +89,13 @@ async def pmpermit_toggle(client, message: Message):
         PM_ON = False
     else:
         PM_ON = not PM_ON
-    await _out(message, f"🛡️ <b>PM Permit:</b> {'ON ✅' if PM_ON else 'OFF ❌'}\n⚠️ Max {MAX_WARN} → block")
+    await _out(
+        message,
+        f"🛡️ <b>PM Permit:</b> {'ON ✅' if PM_ON else 'OFF ❌'}\n"
+        f"⚠️ Max {MAX_WARN} → block\n"
+        f"🚫 No-reply list still silent",
+    )
+
 
 @app.on_message(filters.command(["pmwarns"], prefixes=P))
 async def pmwarns_cmd(client, message: Message):
@@ -79,11 +107,15 @@ async def pmwarns_cmd(client, message: Message):
         lines.append(f"• <code>{uid}</code> → {w}/{MAX_WARN}")
     await _out(message, "\n".join(lines))
 
+
 @app.on_message(filters.private & filters.incoming & ~filters.me & ~filters.bot, group=40)
 async def pm_watcher(client, message: Message):
     if not PM_ON or not message.from_user:
         return
     uid = message.from_user.id
+    # silent ignore
+    if _is_noreply(uid):
+        return
     if uid in APPROVED or uid == getattr(config, "OWNER_ID", 0):
         return
     WARN_COUNT[uid] = WARN_COUNT.get(uid, 0) + 1

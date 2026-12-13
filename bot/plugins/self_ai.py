@@ -1,6 +1,7 @@
 """
 🤖 Self AI / Auto Reply
 .autoreply / .auto on|off
+Skips noreply users.
 """
 import asyncio
 import random
@@ -25,6 +26,16 @@ REPLIES = [
     "Theek hai bhai, baad me detail me baat karte hai 🤝",
 ]
 
+
+def _is_noreply(uid: int) -> bool:
+    try:
+        from bot.plugins.noreply import is_noreply
+
+        return is_noreply(uid)
+    except Exception:
+        return False
+
+
 async def _out(message, text):
     try:
         return await message.reply_text(text)
@@ -33,6 +44,7 @@ async def _out(message, text):
             return await message.edit_text(text)
         except Exception:
             return None
+
 
 @app.on_message(filters.command(["autoreply", "auto"], prefixes=P))
 async def toggle_auto(client, message: Message):
@@ -51,8 +63,10 @@ async def toggle_auto(client, message: Message):
         f"🤖 <b>Auto Reply:</b> {'ON ✅' if AUTO_REPLY else 'OFF ❌'}\n"
         f"💬 Scope: DM\n"
         f"✏️ Replies: <code>{len(REPLIES)}</code>\n"
+        f"🚫 No-reply list is respected\n"
         f"Usage: <code>{P}auto on</code> / <code>{P}auto off</code>",
     )
+
 
 @app.on_message(filters.command(["autoreplyset"], prefixes=P))
 async def set_replies(client, message: Message):
@@ -65,9 +79,12 @@ async def set_replies(client, message: Message):
     REPLIES.extend(parts)
     await _out(message, f"✅ {len(REPLIES)} replies set.")
 
+
 @app.on_message(filters.private & filters.incoming & ~filters.me & ~filters.bot, group=45)
 async def auto_reply_dm(client, message: Message):
     if not AUTO_REPLY or not message.text:
+        return
+    if message.from_user and _is_noreply(message.from_user.id):
         return
     try:
         await client.send_chat_action(message.chat.id, ChatAction.TYPING)

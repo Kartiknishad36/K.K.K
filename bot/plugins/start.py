@@ -7,95 +7,120 @@ import time
 P = config.COMMAND_PREFIX
 
 HELP_TEXT = f"""
-╔══════════════════════════╗
-║   🤖  <b>K.K.K USERBOT</b>   ║
-║      ✨ Premium Menu ✨     ║
-╚══════════════════════════╝
+╔════════════════════════════════╗
+║     🤖  <b>K.K.K USERBOT</b>      ║
+║        ✨ Premium Menu ✨         ║
+╚════════════════════════════════╝
 
-🔹 <b>Prefix:</b> <code>{P}</code>
-🔹 <b>Modules:</b> full loaded
+🔹 Prefix: <code>{P}</code>
 
 ────────────────────
 📌 <b>BASIC</b>
 ────────────────────
-• <code>{P}help</code> — yeh menu
-• <code>{P}ping</code> — speed check
-• <code>{P}alive</code> — status
-• <code>{P}id</code> — chat / user id
-• <code>{P}stats</code> — account stats
+<code>{P}help</code> <code>{P}menu</code> <code>{P}cmds</code>
+<code>{P}ping</code> <code>{P}alive</code> <code>{P}id</code> <code>{P}stats</code>
 
 ────────────────────
-🔐 <b>MULTI LOGIN</b>
+🔐 <b>MULTI LOGIN</b> <i>(OWNER + SUDO only)</i>
 ────────────────────
-• <code>{P}login</code> — login help
-• <code>{P}addsession</code> — dusra account add
-• <code>{P}logins</code> — saved accounts
-• <code>{P}delsession</code> — account hatao
-• <code>{P}mylogin</code> — main account
+<code>{P}login +91…</code> <code>{P}otp</code> <code>{P}2fa</code>
+<code>{P}addsession</code> <code>{P}logins</code>
+<code>{P}startacc</code> <code>{P}stopacc</code> <code>{P}delsession</code>
+<code>{P}mylogin</code> <code>{P}cancellogin</code>
+
+────────────────────
+🛡 <b>SUDO</b> <i>(OWNER only add/remove)</i>
+────────────────────
+<code>{P}addsudo</code> <code>{P}rmsudo</code> <code>{P}sudolist</code>
+
+────────────────────
+🌑 <b>DARK / STEALTH</b>
+────────────────────
+<code>{P}ghost</code> <code>{P}ghoststatus</code>
+<code>{P}autobio</code> <code>{P}autoname</code> <code>{P}biostatus</code>
+<code>{P}autodp</code> <code>{P}darkhelp</code>
+<code>{P}purge</code> <code>{P}delme</code> <code>{P}sd</code>
+<code>{P}websessions</code> <code>{P}noweb</code>
+<code>{P}nightmode</code> <code>{P}blockword</code>
+
+────────────────────
+🛡 <b>ANTI-SPAM</b>
+────────────────────
+<code>{P}antispam on 5</code> <code>{P}antispam off</code>
+<code>{P}antimention</code> <code>{P}zombies</code>
 
 ────────────────────
 📢 <b>BROADCAST</b>
 ────────────────────
-• <code>{P}broadcast</code> — groups + channels
-• <code>{P}gcast</code> — only groups
-• <code>{P}dmcast</code> — only DMs
-• <code>{P}stopcast</code> — stop
-• <code>{P}caststatus</code> — status
+<code>{P}broadcast</code> <code>{P}gcast</code> <code>{P}dmcast</code>
+<code>{P}stopcast</code> <code>{P}caststatus</code>
 
 ────────────────────
 📥 <b>MEDIA</b>
 ────────────────────
-• <code>{P}dl</code> — reply download
-• <code>{P}savemedia</code> — Saved Messages
-• <code>{P}mediainfo</code> — full media info
-• <code>{P}batchdl</code> — last N media
-• <code>{P}getthumb</code> — video thumb
+<code>{P}dl</code> <code>{P}savemedia</code> <code>{P}mediainfo</code>
+<code>{P}batchdl</code> <code>{P}getthumb</code>
 
 ────────────────────
-😴 <b>AFK</b>
+🎵 <b>MUSIC</b> <i>(public in groups)</i>
 ────────────────────
-• <code>{P}afk</code> / <code>{P}unafk</code>
+<code>{P}play</code> <code>{P}vplay</code> <code>{P}cplay</code>
+<code>{P}skip</code> <code>{P}pause</code> <code>{P}resume</code> <code>{P}stop</code>
+<code>{P}queue</code> <code>{P}joinvc</code> <code>{P}leavevc</code>
 
 ────────────────────
-📝 <b>NOTES & FILTERS</b>
+😴 <b>AFK / NOTES / FILTERS</b>
 ────────────────────
-• <code>{P}save</code> <code>{P}get</code> <code>{P}notes</code>
-• <code>{P}filter</code> <code>{P}stop</code> <code>{P}filters</code>
+<code>{P}afk</code> <code>{P}unafk</code>
+<code>{P}save</code> <code>{P}get</code> <code>{P}notes</code>
+<code>{P}filter</code> <code>{P}filters</code>
 
 ────────────────────
 👋 <b>WELCOME / AUTODEL</b>
 ────────────────────
-• <code>{P}setwelcome</code> <code>{P}welcome</code>
-• <code>{P}autodel</code> <code>{P}cmddel</code>
+<code>{P}setwelcome</code> <code>{P}welcome</code>
+<code>{P}autodel</code> <code>{P}cmddel</code>
 
 ────────────────────
-🛡️ <b>ADMIN</b>
+🛡 <b>ADMIN</b>
 ────────────────────
-• ban unban kick mute unmute
-• promote demote pin purge gban
+ban unban kick mute unmute
+promote demote pin locks
 
 ────────────────────
 👥 <b>TAGALL</b>
 ────────────────────
-• <code>{P}tagall</code> <code>{P}tag</code> <code>{P}tagadmin</code>
-• <code>{P}tagallstop</code>
+<code>{P}tagall</code> <code>{P}tag</code> <code>{P}tagadmins</code>
+<code>{P}tagallstop</code>
 
 ────────────────────
-🔥 <b>BRO / FUN</b>
+🔥 <b>BRO / FUN / ARTS</b>
 ────────────────────
-• <code>{P}bro</code> <code>{P}broall</code> <code>{P}unbro</code>
-• <code>{P}cat</code> <code>{P}rose</code> <code>{P}hacker</code>
-• <code>{P}moon</code> <code>{P}heart</code>
+<code>{P}bro</code> <code>{P}broall</code> <code>{P}unbro</code>
+<code>{P}cat</code> <code>{P}rose</code> <code>{P}moon</code> <code>{P}heart</code>
+<code>{P}funhelp</code>
 
 ────────────────────
-🛠️ <b>TOOLS</b>
+❤️ <b>SHAYARI</b>
 ────────────────────
-• <code>{P}info</code> <code>{P}whois</code>
-• <code>{P}join</code> <code>{P}leave</code> <code>{P}invite</code>
-• <code>{P}pclone</code> <code>{P}back</code>
-• <code>{P}sha</code> <code>{P}time</code> <code>{P}echo</code>
+<code>{P}shayari</code> <code>{P}love</code> <code>{P}mohabbat</code>
+<code>{P}sad</code> <code>{P}dard</code> <code>{P}gam</code>
 
-╚══════════════════════════╝
+────────────────────
+🤫 <b>WHISPER</b>
+────────────────────
+<code>{P}whisper</code> · reveal buttons
+
+────────────────────
+🛠 <b>TOOLS</b>
+────────────────────
+<code>{P}info</code> <code>{P}whois</code>
+<code>{P}join</code> <code>{P}leave</code> <code>{P}invite</code>
+<code>{P}pclone</code> <code>{P}back</code>
+<code>{P}sha</code> <code>{P}time</code> <code>{P}echo</code>
+<code>{P}voice</code> <code>{P}tts</code>
+
+╚════════════════════════════════╝
 """
 
 

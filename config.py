@@ -20,10 +20,6 @@ OWNER_ID = int(os.getenv("OWNER_ID", "0") or 0)
 
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "") or ""
 
-# Music (Shruti API) — set on Railway/Render, do not hardcode keys in git
-SHRUTI_API_URL = (os.getenv("SHRUTI_API_URL", "https://api.shrutibots.in") or "https://api.shrutibots.in").rstrip("/")
-SHRUTI_API_KEY = os.getenv("SHRUTI_API_KEY", "") or ""
-
 DATABASE_PATH = os.getenv("DATABASE_PATH", str(DATA_DIR / "userbot.db"))
 
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
@@ -50,3 +46,28 @@ AUTODELETE_DEFAULT = 3600
 WELCOME_DEFAULT = "👋 Welcome {mention} to **{chat}**!"
 
 TIMEZONE = os.getenv("TIMEZONE", "Asia/Kolkata")
+
+# ─── Music download API (BabiesIQ / ArtistBots / any compatible) ───
+# BabiesIQ:   MUSIC_API_URL=https://api.babiesiq.tech  + MUSIC_API_KEY
+# ArtistBots: MUSIC_API_URL=https://api.artistbotsapi.bond + MUSIC_API_KEY
+MUSIC_API_URL = (
+    os.getenv("MUSIC_API_URL")
+    or os.getenv("BASE_URL")
+    or os.getenv("BABIESIQ_API_URL")
+    or os.getenv("ARTISTBOTS_API_URL")
+    or os.getenv("SHRUTI_API_URL")
+    or "https://api.babiesiq.tech"
+).rstrip("/")
+MUSIC_API_KEY = (
+    os.getenv("MUSIC_API_KEY")
+    or os.getenv("API_KEY")
+    or os.getenv("BABIESIQ_API_KEY")
+    or os.getenv("ARTISTBOTS_KEY")
+    or os.getenv("SHRUTI_API_KEY")
+    or ""
+)
+# legacy aliases
+SHRUTI_API_URL = os.getenv("SHRUTI_API_URL") or MUSIC_API_URL
+SHRUTI_API_KEY = os.getenv("SHRUTI_API_KEY") or MUSIC_API_KEY
+ENABLE_MUSIC_API = (os.getenv("ENABLE_API", "True") or "True").lower() in ("1", "true", "yes", "on")
+STREAM_MODE = (os.getenv("STREAM_MODE", "False") or "False").lower() in ("1", "true", "yes", "on")

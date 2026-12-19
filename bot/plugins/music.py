@@ -1,11 +1,9 @@
 """
-🎵 Music — yt-dlp FIRST (works without API key), then Shruti API
+🎵 Music — API first (BabiesIQ / ArtistBots / custom), then yt-dlp
 
-Fix: pehle download stuck / API key missing se fail ho raha tha.
-Ab:
-  1) yt-dlp download (no key needed)
-  2) Shruti API multi-host if key set
-  3) thumb + DP + audio + VC try
+.env:
+  MUSIC_API_URL=https://api.babiesiq.tech
+  MUSIC_API_KEY=your_key
 """
 from __future__ import annotations
 
@@ -14,6 +12,7 @@ import re
 import asyncio
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import aiohttp
 from pyrogram import filters
@@ -25,18 +24,29 @@ from bot.helpers import vc as vcmod
 import config
 
 P = config.COMMAND_PREFIX
-API_KEY = (getattr(config, "SHRUTI_API_KEY", None) or os.getenv("SHRUTI_API_KEY") or "").strip()
-_API_BASES = []
-for u in [
-    getattr(config, "SHRUTI_API_URL", None) or os.getenv("SHRUTI_API_URL"),
-    "https://api.shrutibots.in",
-    "https://api01.shrutibots.site",
-    "https://api.shrutibots.site",
-]:
-    if u:
-        u = str(u).rstrip("/")
-        if u not in _API_BASES:
-            _API_BASES.append(u)
+API_KEY = (
+    getattr(config, "MUSIC_API_KEY", None)
+    or getattr(config, "SHRUTI_API_KEY", None)
+    or os.getenv("MUSIC_API_KEY")
+    or os.getenv("API_KEY")
+    or os.getenv("SHRUTI_API_KEY")
+    or ""
+).strip()
+API_BASE = (
+    getattr(config, "MUSIC_API_URL", None)
+    or getattr(config, "SHRUTI_API_URL", None)
+    or os.getenv("MUSIC_API_URL")
+    or os.getenv("BASE_URL")
+    or os.getenv("SHRUTI_API_URL")
+    or "https://api.babiesiq.tech"
+).rstrip("/")
+if API_BASE.lower().replace("http://", "https://") in (
+    "https://babiesiq.tech",
+    "https://www.babiesiq.tech",
+):
+    API_BASE = "https://api.babiesiq.tech"
+ENABLE_API = bool(getattr(config, "ENABLE_MUSIC_API", True))
+STREAM_MODE = bool(getattr(config, "STREAM_MODE", False))
 
 DOWNLOAD_DIR = Path(getattr(config, "DATA_DIR", Path("data"))) / "music"
 DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -174,12 +184,10 @@ async def resolve_track(query: str) -> dict[str, Any] | None:
 
 
 async def ytdlp_download_audio(url: str, status: Message | None = None) -> Path | None:
-    """Primary downloader — no API key needed."""
     try:
         import yt_dlp
     except ImportError:
         return None
-
     outtmpl = str(DOWNLOAD_DIR / "%(id)s.%(ext)s")
 
     def _run():
@@ -202,7 +210,6 @@ async def ytdlp_download_audio(url: str, status: Message | None = None) -> Path 
                 cand = DOWNLOAD_DIR / f"{vid}.{ext}"
                 if cand.exists() and cand.stat().st_size > 1024:
                     return cand
-            # any new file
             for p in DOWNLOAD_DIR.glob(f"{vid}.*"):
                 if p.stat().st_size > 1024:
                     return p
@@ -210,13 +217,6 @@ async def ytdlp_download_audio(url: str, status: Message | None = None) -> Path 
 
     try:
         return await asyncio.wait_for(asyncio.to_thread(_run), timeout=180)
-    except asyncio.TimeoutError:
-        if status:
-            try:
-                await status.edit_text("❌ Download timeout (3 min)")
-            except Exception:
-                pass
-        return None
     except Exception as e:
         if status:
             try:
@@ -226,65 +226,124 @@ async def ytdlp_download_audio(url: str, status: Message | None = None) -> Path 
         return None
 
 
-async def shruti_download(video_id_or_url: str, media_type: str = "audio") -> Path | None:
-    if not API_KEY:
+async def api_download(video_id_or_url: str, media_type: str = "audio") -> Path | None:
+    if not ENABLE_API or not API_KEY or not API_BASE:
         return None
     vid = _extract_yt_id(video_id_or_url) or video_id_or_url
+    if not vid:
+        return None
     safe = re.sub(r"[^\w-]+", "_", str(vid))[:40]
-    ext = "mp3" if media_type == "audio" else "mp4"
-    path = DOWNLOAD_DIR / f"{safe}.{ext}"
-    if path.exists() and path.stat().st_size > 1024:
+    is_audio = media_type == "audio"
+    path = DOWNLOAD_DIR / f"{safe}.{'mp3' if is_audio else 'mp4'}"
+    if path.exists() and path.stat().st_size > 50000:
         return path
-    timeout = aiohttp.ClientTimeout(total=120)
+
+    timeout = aiohttp.ClientTimeout(total=180)
     try:
         async with aiohttp.ClientSession(timeout=timeout) as session:
-            for base in _API_BASES:
+            kind = "song" if is_audio else "video"
+            q = quote(str(vid), safe="")
+            k = quote(API_KEY, safe="")
+            babies = (
+                f"{API_BASE}/api/{kind}?query={q}&api={k}"
+                if STREAM_MODE
+                else f"{API_BASE}/api/{kind}?query={q}&download=true&api={k}"
+            )
+            stream_url = None
+            try:
+                async with session.get(babies) as resp:
+                    print(f"[music-api] {API_BASE}/api/{kind} → {resp.status}")
+                    if resp.status == 200:
+                        ctype = (resp.headers.get("content-type") or "").lower()
+                        if "json" in ctype or "text" in ctype:
+                            data = await resp.json(content_type=None)
+                            stream_url = (
+                                (data or {}).get("stream")
+                                or (data or {}).get("url")
+                                or (data or {}).get("download")
+                            )
+                        else:
+                            body = await resp.read()
+                            if len(body) > 50000:
+                                path.write_bytes(body)
+                                return path
+            except Exception as e:
+                print(f"[music-api] babies: {e}")
+
+            if stream_url:
                 try:
-                    async with session.get(
-                        f"{base}/download",
-                        params={"url": vid, "type": media_type, "api_key": API_KEY},
-                    ) as resp:
-                        if resp.status != 200:
-                            continue
-                        with open(path, "wb") as f:
-                            async for chunk in resp.content.iter_chunked(131072):
-                                f.write(chunk)
-                    if path.exists() and path.stat().st_size > 1024:
-                        return path
-                    path.unlink(missing_ok=True)
-                except Exception:
-                    path.unlink(missing_ok=True)
-    except Exception:
-        pass
+                    async with session.get(stream_url) as fr:
+                        if fr.status in (200, 206):
+                            with open(path, "wb") as f:
+                                async for chunk in fr.content.iter_chunked(131072):
+                                    f.write(chunk)
+                            if path.exists() and path.stat().st_size > 50000:
+                                return path
+                            path.unlink(missing_ok=True)
+                except Exception as e:
+                    print(f"[music-api] stream: {e}")
+
+            pure = _extract_yt_id(str(vid)) or vid
+            params = {"url": pure, "type": "audio" if is_audio else "video", "api_key": API_KEY}
+            try:
+                async with session.get(f"{API_BASE}/download", params=params) as resp:
+                    print(f"[music-api] {API_BASE}/download → {resp.status}")
+                    if resp.status == 200:
+                        ctype = (resp.headers.get("content-type") or "").lower()
+                        if any(x in ctype for x in ("json", "html", "text/")):
+                            data = await resp.json(content_type=None)
+                            su = (data or {}).get("stream") or (data or {}).get("url")
+                            if su:
+                                async with session.get(su) as fr:
+                                    if fr.status in (200, 206):
+                                        with open(path, "wb") as f:
+                                            async for chunk in fr.content.iter_chunked(131072):
+                                                f.write(chunk)
+                                        if path.exists() and path.stat().st_size > 50000:
+                                            return path
+                        else:
+                            with open(path, "wb") as f:
+                                async for chunk in resp.content.iter_chunked(131072):
+                                    f.write(chunk)
+                            if path.exists() and path.stat().st_size > 50000:
+                                return path
+                            path.unlink(missing_ok=True)
+            except Exception as e:
+                print(f"[music-api] download: {e}")
+    except Exception as e:
+        print(f"[music-api] fail: {e}")
     return None
 
 
 async def get_audio_file(track: dict, status: Message | None = None) -> Path | None:
     vid = track.get("id") or ""
-    url = track.get("url") or (f"https://www.youtube.com/watch?v={vid}" if vid and not str(vid).startswith("http") else str(vid))
+    url = track.get("url") or (
+        f"https://www.youtube.com/watch?v={vid}"
+        if vid and not str(vid).startswith("http")
+        else str(vid)
+    )
 
-    # 1) yt-dlp first (works without key)
+    if API_KEY and ENABLE_API:
+        if status:
+            try:
+                await status.edit_text(
+                    f"⬇️ API download…\n🎵 <b>{track.get('title', '')}</b>\n🔗 <code>{API_BASE}</code>"
+                )
+            except Exception:
+                pass
+        p = await api_download(vid or url, "audio")
+        if p:
+            return p
+
     if url:
         if status:
             try:
-                await status.edit_text(f"⬇️ yt-dlp download…\n🎵 <b>{track.get('title', '')}</b>")
+                await status.edit_text(f"⬇️ yt-dlp…\n🎵 <b>{track.get('title', '')}</b>")
             except Exception:
                 pass
         p = await ytdlp_download_audio(url, status=status)
         if p:
             return p
-
-    # 2) Shruti API if key set
-    if API_KEY:
-        if status:
-            try:
-                await status.edit_text(f"⬇️ API download…\n🎵 <b>{track.get('title', '')}</b>")
-            except Exception:
-                pass
-        p = await shruti_download(vid or url, "audio")
-        if p:
-            return p
-
     return None
 
 
@@ -310,8 +369,8 @@ async def _play_flow(client, message: Message, mode: str = "play"):
         await _out(
             message,
             f"🎵 <code>{P}play song name</code>\n"
-            f"Key optional ab — yt-dlp se bhi chalega\n"
-            f"API key: <code>{'SET' if API_KEY else 'not set (ok)'}</code>",
+            f"API: <code>{API_BASE}</code>\n"
+            f"Key: <code>{'SET' if API_KEY else 'not set → yt-dlp'}</code>",
         )
         return
 
@@ -325,7 +384,6 @@ async def _play_flow(client, message: Message, mode: str = "play"):
                 pass
         return
 
-    # enrich title via search if only id
     if track.get("title", "").startswith("YouTube ") and track.get("id"):
         extra = await yt_search(track["url"], limit=1)
         if extra:
@@ -340,10 +398,9 @@ async def _play_flow(client, message: Message, mode: str = "play"):
             try:
                 await status.edit_text(
                     "❌ Download fail\n"
-                    "• yt-dlp fail (YouTube block / no ffmpeg?)\n"
-                    f"• API key: <code>{'set' if API_KEY else 'not set'}</code>\n"
-                    "Server pe <code>ffmpeg</code> install karo agar possible\n"
-                    "Optional: <code>SHRUTI_API_KEY</code> env"
+                    f"• API: <code>{API_BASE}</code> key={'yes' if API_KEY else 'no'}\n"
+                    "• yt-dlp fallback also failed\n"
+                    "Optional: set MUSIC_API_KEY in env"
                 )
             except Exception:
                 pass
@@ -468,6 +525,39 @@ async def skip_cmd(client, message: Message):
     await _out(message, f"⏭ {await vcmod.skip(message.chat.id)}")
 
 
+@app.on_message(filters.command(["pause"], prefixes=P))
+async def pause_cmd(client, message: Message):
+    try:
+        msg = await vcmod.pause(message.chat.id)
+    except Exception:
+        msg = "pause N/A"
+    await _out(message, f"⏸ {msg}")
+
+
+@app.on_message(filters.command(["resume"], prefixes=P))
+async def resume_cmd(client, message: Message):
+    try:
+        msg = await vcmod.resume(message.chat.id)
+    except Exception:
+        msg = "resume N/A"
+    await _out(message, f"▶️ {msg}")
+
+
+@app.on_message(filters.command(["queue", "q"], prefixes=P))
+async def queue_cmd(client, message: Message):
+    try:
+        q = vcmod.QUEUES.get(message.chat.id) or []
+        if not q:
+            await _out(message, "📭 Queue empty")
+            return
+        lines = ["📜 <b>Queue</b>", ""]
+        for i, item in enumerate(q[:15], 1):
+            lines.append(f"{i}. {item.get('title', '?')}")
+        await _out(message, "\n".join(lines))
+    except Exception as e:
+        await _out(message, f"Queue: {e}")
+
+
 @app.on_message(filters.command(["joinvc"], prefixes=P))
 async def joinvc_cmd(client, message: Message):
     ok, info = await vcmod.ensure_group_call(client, message.chat.id)
@@ -481,10 +571,14 @@ async def leavevc_cmd(client, message: Message):
 
 @app.on_message(filters.command(["musichelp", "mhelp"], prefixes=P))
 async def musichelp_cmd(client, message: Message):
+    key_state = "✅ set" if API_KEY else "not set → yt-dlp"
     await _out(
         message,
-        f"🎵 <b>Music</b>\n"
-        f"<code>{P}play</code> yt-dlp + API\n"
-        f"<code>{P}songsearch</code> <code>{P}stop</code> <code>{P}joinvc</code>\n"
-        f"API key: <code>{'✅' if API_KEY else 'optional'}</code>",
+        "🎵 <b>Music</b>\n"
+        f"<code>{P}play</code> name / yt link\n"
+        f"<code>{P}vplay</code> <code>{P}cplay</code>\n"
+        f"<code>{P}songsearch</code> <code>{P}stop</code> <code>{P}skip</code>\n"
+        f"<code>{P}joinvc</code> <code>{P}leavevc</code> <code>{P}queue</code>\n\n"
+        f"API URL: <code>{API_BASE}</code>\n"
+        f"API Key: <code>{key_state}</code>",
     )

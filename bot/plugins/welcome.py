@@ -1,14 +1,11 @@
 """
 Group join welcome + VC join welcome — per-group only.
 
-Commands (sirf usi group me effect):
-  .welcome on
-  .welcome off
-  .vcwelcome on
-  .vcwelcome off
+  .welcome on | off
+  .vcwelcome on | off
   .welcomestatus
 
-Default: dono OFF (kisi bhi group me auto nahi)
+Default: dono OFF (sirf jis group me on karo wahi)
 """
 from __future__ import annotations
 
@@ -21,11 +18,10 @@ import config
 
 P = config.COMMAND_PREFIX
 
-# chat_id -> bool  (default OFF)
+# chat_id -> bool (default OFF)
 WELCOME_ON: dict[int, bool] = {}
 VC_WELCOME_ON: dict[int, bool] = {}
 
-# Fixed texts (user request)
 JOIN_TEXT = "Target {name} 💚𝐖𝐄𝐋𝐂𝐎𝐌𝐄💙☺️ 𝐊𝐄𝐒𝐄💞 𝐇𝐎 𝐀𝐀𝐏  🪷"
 VC_TEXT = "Radhe radhe kese ho {name}"
 
@@ -55,8 +51,6 @@ async def _out(message: Message, text: str):
         except Exception:
             return None
 
-
-# ───────────────────── commands ─────────────────────
 
 @app.on_message(filters.command(["welcome"], prefixes=P))
 async def welcome_cmd(client, message: Message):
@@ -140,19 +134,14 @@ async def welcome_status(client, message: Message):
     )
 
 
-# ───────────────────── new member join ─────────────────────
-
 @app.on_chat_member_updated(filters.group)
 async def on_member_join(client, update: ChatMemberUpdated):
     try:
         new = update.new_chat_member
         old = update.old_chat_member
-        if not new or not new.user:
-            return
-        if new.user.is_bot:
+        if not new or not new.user or new.user.is_bot:
             return
 
-        # only pure join (not already member/admin)
         if new.status not in (ChatMemberStatus.MEMBER, ChatMemberStatus.RESTRICTED):
             return
         if old and old.status in (
@@ -164,22 +153,17 @@ async def on_member_join(client, update: ChatMemberUpdated):
             return
 
         chat_id = update.chat.id
-        # default OFF — only groups where .welcome on
         if not WELCOME_ON.get(chat_id, False):
             return
 
-        name = _name(new.user)
-        text = JOIN_TEXT.format(name=name)
-        await client.send_message(chat_id, text)
+        await client.send_message(chat_id, JOIN_TEXT.format(name=_name(new.user)))
     except Exception:
         pass
 
 
-# ───────────────────── VC join welcome ─────────────────────
-# Telegram service: video_chat_members_invited when people join VC
-
 @app.on_message(filters.group & filters.service, group=40)
 async def on_vc_service(client, message: Message):
+    """VC join service message → welcome (only if .vcwelcome on)."""
     try:
         chat_id = message.chat.id
         if not VC_WELCOME_ON.get(chat_id, False):
@@ -189,72 +173,11 @@ async def on_vc_service(client, message: Message):
         if not invited:
             return
 
-        users = getattr(invited, "users", None) or []
-        for user in users:
+        for user in getattr(invited, "users", None) or []:
             if not user or getattr(user, "is_bot", False):
                 continue
-            name = _name(user)
-            text = VC_TEXT.format(name=name)
             try:
-                await client.send_message(chat_id, text)
-            except Exception:
-                pass
-    except Exception:
-        pass
-
-
-# Raw update fallback for group call participants (some clients don't send service msg)
-@app.on_raw_update(group=41)
-async def on_raw_vc(client, update, users, chats):
-    try:
-        from pyrogram.raw.types import UpdateGroupCallParticipants
-
-        if not isinstance(update, UpdateGroupCallParticipants):
-            return
-
-        # find chat_id from chats map
-        chat_id = None
-        for cid, chat in (chats or {}).items():
-            try:
-                # group call updates often map to channel/supergroup id
-                if hasattr(chat, "id"):
-                    # pyrogram chats dict key is already peer id style
-                    chat_id = int(f"-100{chat.id}") if not str(cid).startswith("-") else int(cid)
-                    break
-            except Exception:
-                continue
-
-        if chat_id is None:
-            # try peer from participants
-            return
-
-        if not VC_WELCOME_ON.get(chat_id, False):
-            return
-
-        for p in getattr(update, "participants", []) or []:
-            # only just-joined style participants
-            uid = getattr(getattr(p, "peer", None), "user_id", None) or getattr(p, "user_id", None)
-            if not uid:
-                continue
-            # left / muted churn ignore if possible
-            left = getattr(p, "left", None)
-            if left is True:
-                continue
-            user = (users or {}).get(uid)
-            if not user:
-                try:
-                    u = await client.get_users(uid)
-                    name = _name(u)
-                except Exception:
-                    name = str(uid)
-            else:
-                first = getattr(user, "first_name", None) or "User"
-                last = getattr(user, "last_name", None) or ""
-                name = f"{first} {last}".strip()
-
-            text = VC_TEXT.format(name=name)
-            try:
-                await client.send_message(chat_id, text)
+                await client.send_message(chat_id, VC_TEXT.format(name=_name(user)))
             except Exception:
                 pass
     except Exception:

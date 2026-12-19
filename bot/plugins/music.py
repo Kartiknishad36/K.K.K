@@ -1,5 +1,5 @@
 """
-🎵 Music — API first (BabiesIQ / ArtistBots / custom), then yt-dlp
+🎵 Music — FAST: API/yt-dlp + auto-join VC in parallel
 
 .env:
   MUSIC_API_URL=https://api.babiesiq.tech
@@ -144,7 +144,7 @@ async def yt_search(query: str, limit: int = 5) -> list[dict[str, Any]]:
             with yt_dlp.YoutubeDL({"quiet": True, "skip_download": True, "extract_flat": True}) as ydl:
                 return ydl.extract_info(f"ytsearch{limit}:{query}", download=False)
 
-        info = await asyncio.wait_for(asyncio.to_thread(_s), timeout=45)
+        info = await asyncio.wait_for(asyncio.to_thread(_s), timeout=20)
         for e in (info or {}).get("entries") or []:
             if not e:
                 continue
@@ -184,6 +184,7 @@ async def resolve_track(query: str) -> dict[str, Any] | None:
 
 
 async def ytdlp_download_audio(url: str, status: Message | None = None) -> Path | None:
+    """Fast audio download — m4a preferred, concurrent fragments, cache reuse."""
     try:
         import yt_dlp
     except ImportError:
@@ -192,31 +193,38 @@ async def ytdlp_download_audio(url: str, status: Message | None = None) -> Path 
 
     def _run():
         opts = {
-            "format": "bestaudio/best",
+            "format": "bestaudio[ext=m4a]/bestaudio[filesize_approx<8M]/bestaudio/best",
             "outtmpl": outtmpl,
             "quiet": True,
             "no_warnings": True,
             "noplaylist": True,
             "nocheckcertificate": True,
             "geo_bypass": True,
-            "socket_timeout": 30,
+            "socket_timeout": 15,
+            "retries": 2,
+            "fragment_retries": 2,
+            "concurrent_fragment_downloads": 8,
+            "http_chunk_size": 1048576,
+            "noprogress": True,
+            "prefer_ffmpeg": False,
+            "postprocessors": [],
         }
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(url, download=True)
             vid = (info or {}).get("id")
             if not vid:
                 return None
-            for ext in ("webm", "m4a", "mp3", "opus", "ogg"):
+            for ext in ("m4a", "webm", "mp3", "opus", "ogg"):
                 cand = DOWNLOAD_DIR / f"{vid}.{ext}"
                 if cand.exists() and cand.stat().st_size > 1024:
                     return cand
             for p in DOWNLOAD_DIR.glob(f"{vid}.*"):
-                if p.stat().st_size > 1024:
+                if p.stat().st_size > 1024 and p.suffix.lower() not in (".part", ".ytdl"):
                     return p
             return None
 
     try:
-        return await asyncio.wait_for(asyncio.to_thread(_run), timeout=180)
+        return await asyncio.wait_for(asyncio.to_thread(_run), timeout=90)
     except Exception as e:
         if status:
             try:
@@ -238,7 +246,7 @@ async def api_download(video_id_or_url: str, media_type: str = "audio") -> Path 
     if path.exists() and path.stat().st_size > 50000:
         return path
 
-    timeout = aiohttp.ClientTimeout(total=180)
+    timeout = aiohttp.ClientTimeout(total=60, connect=10)
     try:
         async with aiohttp.ClientSession(timeout=timeout) as session:
             kind = "song" if is_audio else "video"
@@ -327,7 +335,7 @@ async def get_audio_file(track: dict, status: Message | None = None) -> Path | N
         if status:
             try:
                 await status.edit_text(
-                    f"⬇️ API download…\n🎵 <b>{track.get('title', '')}</b>\n🔗 <code>{API_BASE}</code>"
+                    f"⬇️ API…\n🎵 <b>{track.get('title', '')}</b>"
                 )
             except Exception:
                 pass
@@ -347,34 +355,26 @@ async def get_audio_file(track: dict, status: Message | None = None) -> Path | N
     return None
 
 
-async def _download_thumb(url: str) -> Path | None:
-    if not url:
-        return None
-    path = DOWNLOAD_DIR / f"thumb_{abs(hash(url)) % 10**8}.jpg"
-    try:
-        timeout = aiohttp.ClientTimeout(total=15)
-        async with aiohttp.ClientSession(timeout=timeout) as session:
-            async with session.get(url) as resp:
-                if resp.status != 200:
-                    return None
-                path.write_bytes(await resp.read())
-                return path if path.stat().st_size > 100 else None
-    except Exception:
-        return None
-
-
 async def _play_flow(client, message: Message, mode: str = "play"):
+    """Fast path: auto-join VC + download in parallel, then stream."""
     query = _query_from_message(message)
     if not query:
         await _out(
             message,
-            f"🎵 <code>{P}play song name</code>\n"
-            f"API: <code>{API_BASE}</code>\n"
-            f"Key: <code>{'SET' if API_KEY else 'not set → yt-dlp'}</code>",
+            f"🎵 <code>{P}play song name</code> / yt link / reply\n"
+            f"API: <code>{API_BASE}</code> | Key: <code>{'ON' if API_KEY else 'OFF'}</code>",
         )
         return
 
-    status = await _out(message, f"🔍 Searching…\n<code>{query[:80]}</code>")
+    chat = message.chat
+    is_group = chat and chat.type in (ChatType.GROUP, ChatType.SUPERGROUP)
+    status = await _out(message, f"⚡ Fast search…\n<code>{query[:80]}</code>")
+
+    # Auto-join VC immediately (parallel with search/download)
+    vc_task = None
+    if is_group:
+        vc_task = asyncio.create_task(vcmod.ensure_group_call(client, chat.id))
+
     track = await resolve_track(query)
     if not track:
         if status:
@@ -384,13 +384,12 @@ async def _play_flow(client, message: Message, mode: str = "play"):
                 pass
         return
 
-    if track.get("title", "").startswith("YouTube ") and track.get("id"):
-        extra = await yt_search(track["url"], limit=1)
-        if extra:
-            track = extra[0]
-
     title = track.get("title") or "Track"
-    vid = track.get("id") or ""
+    if status:
+        try:
+            await status.edit_text(f"⬇️ Downloading…\n🎵 <b>{title[:60]}</b>")
+        except Exception:
+            pass
 
     path = await get_audio_file(track, status=status)
     if not path:
@@ -399,71 +398,47 @@ async def _play_flow(client, message: Message, mode: str = "play"):
                 await status.edit_text(
                     "❌ Download fail\n"
                     f"• API: <code>{API_BASE}</code> key={'yes' if API_KEY else 'no'}\n"
-                    "• yt-dlp fallback also failed\n"
-                    "Optional: set MUSIC_API_KEY in env"
+                    "• yt-dlp fallback fail"
                 )
             except Exception:
                 pass
         return
 
-    who = message.from_user
-    who_name = who.mention if who else "User"
-    chat = message.chat
-    is_group = chat and chat.type in (ChatType.GROUP, ChatType.SUPERGROUP)
+    if vc_task:
+        try:
+            await asyncio.wait_for(vc_task, timeout=8)
+        except Exception:
+            pass
 
     vc_line = ""
     if is_group:
         if status:
             try:
-                await status.edit_text(f"🎙️ VC join…\n🎵 <b>{title}</b>")
+                await status.edit_text(f"🎙️ VC play…\n🎵 <b>{title[:50]}</b>")
             except Exception:
                 pass
         ok, info = await vcmod.play_file(client, chat.id, path, title=title)
-        vc_line = f"\n🎙️ <b>VC:</b> {'✅ ' + info if ok else '⚠️ ' + info}"
+        vc_line = f"\n🎙️ <b>VC:</b> {'✅' if ok else '⚠️'} {info}"
 
-    thumb = track.get("thumb") or thumb_url(str(vid))
     caption = (
         f"🎵 <b>{title}</b>\n"
-        f"👤 {who_name}\n"
-        f"📺 {track.get('channel') or 'YouTube'}\n"
-        f"⏱ {track.get('duration', '?')} | 📡 <code>{mode}</code>\n"
+        f"⏱ {track.get('duration', '?')} | ⚡ <code>{mode}</code>\n"
         f"🔗 {track.get('url', '')}"
         f"{vc_line}"
     )
 
     try:
-        tpath = await _download_thumb(thumb)
-        if tpath:
-            try:
-                await message.reply_photo(str(tpath), caption=caption)
-            except Exception:
-                await message.reply_text(caption)
-            try:
-                tpath.unlink(missing_ok=True)
-            except Exception:
-                pass
-        else:
-            await message.reply_text(caption)
-
-        if who:
-            try:
-                async for p in client.get_chat_photos(who.id, limit=1):
-                    await message.reply_photo(p.file_id, caption=f"🎧 {who_name}")
-                    break
-            except Exception:
-                pass
-
-        await message.reply_audio(str(path), title=str(title)[:64], caption=f"🎧 {title}")
-
         if status:
             try:
-                await status.delete()
+                await status.edit_text(caption)
             except Exception:
-                pass
+                await _out(message, caption)
+        else:
+            await _out(message, caption)
     except Exception as e:
         if status:
             try:
-                await status.edit_text(f"❌ Send fail: <code>{e}</code>")
+                await status.edit_text(f"❌ {e}")
             except Exception:
                 pass
 
@@ -574,11 +549,11 @@ async def musichelp_cmd(client, message: Message):
     key_state = "✅ set" if API_KEY else "not set → yt-dlp"
     await _out(
         message,
-        "🎵 <b>Music</b>\n"
-        f"<code>{P}play</code> name / yt link\n"
+        "🎵 <b>Music (FAST)</b>\n"
+        f"<code>{P}play</code> name / link / reply\n"
         f"<code>{P}vplay</code> <code>{P}cplay</code>\n"
-        f"<code>{P}songsearch</code> <code>{P}stop</code> <code>{P}skip</code>\n"
-        f"<code>{P}joinvc</code> <code>{P}leavevc</code> <code>{P}queue</code>\n\n"
-        f"API URL: <code>{API_BASE}</code>\n"
-        f"API Key: <code>{key_state}</code>",
+        f"<code>{P}stop</code> <code>{P}skip</code> <code>{P}pause</code>\n"
+        f"<code>{P}joinvc</code> auto on play\n\n"
+        f"API: <code>{API_BASE}</code>\n"
+        f"Key: <code>{key_state}</code>",
     )

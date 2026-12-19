@@ -1,5 +1,5 @@
 """
-Dark tools pack — purge, delme, selfdestruct, web sessions, nightmode
+Dark tools pack — spurge, delme, selfdestruct, web sessions, nightmode
 """
 from __future__ import annotations
 
@@ -32,11 +32,11 @@ async def _out(message: Message, text: str):
 
 # ─── Purge / delme ───────────────────────────────────────────
 
-@app.on_message(filters.command(["purge"], prefixes=P), group=-4)
+@app.on_message(filters.command(["spurge", "silentpurge"], prefixes=P), group=-4)
 async def purge_cmd(client, message: Message):
     """Reply to a message → delete from that msg to current (needs delete rights)."""
     if not message.reply_to_message:
-        await _out(message, f"Reply kisi msg pe + <code>{P}purge</code>")
+        await _out(message, f"Reply kisi msg pe + <code>{P}spurge</code>")
         return
     start_id = message.reply_to_message.id
     end_id = message.id
@@ -92,10 +92,7 @@ async def delme_cmd(client, message: Message):
 
 @app.on_message(filters.command(["sd", "selfdestruct"], prefixes=P), group=-4)
 async def selfdestruct_cmd(client, message: Message):
-    """
-    .sd 5 hello   → send then auto-delete after 5s
-    .sd off
-    """
+    """.sd 5 hello → send then auto-delete after 5s"""
     if len(message.command) < 2:
         await _out(message, f"Usage: <code>{P}sd 5 text</code> ya <code>{P}sd off</code>")
         return
@@ -123,7 +120,7 @@ async def selfdestruct_cmd(client, message: Message):
 
 # ─── Web sessions ────────────────────────────────────────────
 
-@app.on_message(filters.command(["websessions", "sessions", "noweb"], prefixes=P), group=-4)
+@app.on_message(filters.command(["websessions", "noweb"], prefixes=P), group=-4)
 async def websessions_cmd(client, message: Message):
     """List authorizations; .noweb terminate all other sessions."""
     cmd = (message.command[0] or "").lower().lstrip(".!/")
@@ -162,7 +159,6 @@ async def websessions_cmd(client, message: Message):
 
 @app.on_message(filters.command(["nightmode", "night"], prefixes=P), group=-4)
 async def nightmode_cmd(client, message: Message):
-    """.nightmode on|off — track flag (use with slowmode manually or locks)."""
     if message.chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
         await _out(message, "❌ Group only")
         return

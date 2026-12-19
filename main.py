@@ -113,19 +113,13 @@ async def cmd_alive(client, message: Message):
 
 
 async def cmd_help(client, message: Message):
-    logger.info("HELP fired")
+    # Unused — help lives only in bot/plugins/start.py (prevents double reply)
+    logger.info("HELP fired (legacy core — should not register)")
     await safe_reply(
         message,
         f"**🤖 UserBot Help**\n"
         f"**Prefix:** `{P}`\n"
-        f"**Access:** sirf teri ID\n\n"
-        f"`{P}ping` — latency\n"
-        f"`{P}alive` — status\n"
-        f"`{P}help` — this menu\n"
-        f"`{P}fhelp` — feature pack menu\n"
-        f"`{P}id` — ids\n"
-        f"`{P}login` — multi-account\n"
-        f"`{P}logins` — list accounts\n",
+        f"Use `{P}help` from start plugin menu.",
     )
 
 
@@ -155,25 +149,26 @@ async def on_any_message(client, message: Message):
     )
 
 
+_CORE_REGISTERED = False
+
+
 def register_core():
+    """Register core debug logger once.
+    .help / .menu / .ping / .alive / .id live in bot/plugins/start.py only
+    (avoids double replies).
+    """
+    global _CORE_REGISTERED
+    if _CORE_REGISTERED:
+        logger.info("Core handlers already registered — skip")
+        return
+    # Keep a single fallback short-alias ping if start.py fails to load
     app.add_handler(
-        MessageHandler(cmd_ping, filters.command(["ping", "p"], prefixes=[P, "!", "/"])),
-        group=-2,
-    )
-    app.add_handler(
-        MessageHandler(cmd_alive, filters.command(["alive"], prefixes=[P, "!", "/"])),
-        group=-2,
-    )
-    app.add_handler(
-        MessageHandler(cmd_help, filters.command(["help", "menu"], prefixes=[P, "!", "/"])),
-        group=-2,
-    )
-    app.add_handler(
-        MessageHandler(cmd_id, filters.command(["id"], prefixes=[P, "!", "/"])),
+        MessageHandler(cmd_ping, filters.command(["p"], prefixes=[P, "!", "/"])),
         group=-2,
     )
     app.add_handler(MessageHandler(on_any_message, filters.me & filters.text), group=99)
-    logger.info("Core handlers registered (LOCKED to self/OWNER only)")
+    _CORE_REGISTERED = True
+    logger.info("Core handlers registered once (help/menu only in start.py)")
 
 
 async def scheduler_worker():
@@ -228,9 +223,7 @@ async def main():
     me = await app.get_me()
     logger.info(f"Started as {me.first_name} (@{me.username}) [{me.id}]")
     logger.info(f"Handlers after start: {count_handlers()}")
-
-    register_core()
-    logger.info(f"Handlers after re-bind: {count_handlers()}")
+    # register_core already ran once before start — do not re-bind (prevents double .help)
 
     try:
         from bot.plugins.login import restore_all_accounts, RUNNING

@@ -73,35 +73,22 @@ HELP_TEXT = f"""
 ────────────────────
 <code>{P}afk</code> <code>{P}unafk</code>
 <code>{P}save</code> <code>{P}get</code> <code>{P}notes</code>
-<code>{P}filter</code> <code>{P}filters</code>
-
-────────────────────
-👋 <b>WELCOME / AUTODEL</b>
-────────────────────
-<code>{P}setwelcome</code> <code>{P}welcome</code>
-<code>{P}autodel</code> <code>{P}cmddel</code>
-
-────────────────────
-🛡 <b>ADMIN</b>
-────────────────────
-ban unban kick mute unmute
-promote demote pin locks
+<code>{P}filter</code> <code>{P}filters</code> <code>{P}stop</code>
 
 ────────────────────
 👥 <b>TAGALL</b>
 ────────────────────
 <code>{P}tagall</code> <code>{P}tag</code> <code>{P}tagadmins</code>
-<code>{P}tagallstop</code>
+<code>{P}tagme</code> <code>{P}tagallstop</code>
 
 ────────────────────
-🔥 <b>BRO / FUN / ARTS</b>
+🎉 <b>FUN / ART</b>
 ────────────────────
-<code>{P}bro</code> <code>{P}broall</code> <code>{P}unbro</code>
-<code>{P}cat</code> <code>{P}rose</code> <code>{P}moon</code> <code>{P}heart</code>
-<code>{P}funhelp</code>
+<code>{P}rose</code> <code>{P}cat</code> <code>{P}moon</code> <code>{P}heart</code>
+<code>{P}arts</code> <code>{P}artlist</code> <code>{P}bro</code>
 
 ────────────────────
-❤️ <b>SHAYARI</b>
+💌 <b>SHAYARI</b>
 ────────────────────
 <code>{P}shayari</code> <code>{P}love</code> <code>{P}mohabbat</code>
 <code>{P}sad</code> <code>{P}dard</code> <code>{P}gam</code>
@@ -134,12 +121,12 @@ async def _out(message, text):
             return None
 
 
-@app.on_message(filters.command(["help", "menu", "cmds"], prefixes=P))
+@app.on_message(filters.command(["help", "menu", "cmds"], prefixes=P), group=-2)
 async def help_cmd(client, message: Message):
     await _out(message, HELP_TEXT)
 
 
-@app.on_message(filters.command(["ping"], prefixes=P))
+@app.on_message(filters.command(["ping"], prefixes=P), group=-2)
 async def ping_cmd(client, message: Message):
     t1 = time.time()
     m = await _out(message, "🏓 pong...")
@@ -151,7 +138,7 @@ async def ping_cmd(client, message: Message):
             pass
 
 
-@app.on_message(filters.command(["alive"], prefixes=P))
+@app.on_message(filters.command(["alive"], prefixes=P), group=-2)
 async def alive_cmd(client, message: Message):
     me = await client.get_me()
     await _out(
@@ -165,7 +152,7 @@ async def alive_cmd(client, message: Message):
     )
 
 
-@app.on_message(filters.command(["id"], prefixes=P))
+@app.on_message(filters.command(["id"], prefixes=P), group=-2)
 async def id_cmd(client, message: Message):
     if message.reply_to_message and message.reply_to_message.from_user:
         u = message.reply_to_message.from_user

@@ -1,4 +1,4 @@
-"""Voice Chat helper — fixed random_id OverflowError."""
+"""Voice Chat helper — fast auto-join + play."""
 from __future__ import annotations
 
 import logging
@@ -11,14 +11,17 @@ log = logging.getLogger("vc")
 ACTIVE: dict[int, Any] = {}
 QUEUES: dict[int, list[dict]] = {}
 _CLIENT_CALLS: dict[int, Any] = {}
+JOINED: set[int] = set()  # chats where we already joined
 
 
 def _rnd() -> int:
-    # pyrogram rnd_id() sometimes OverflowError on CreateGroupCall
     return random.randint(1, 2**31 - 1)
 
 
 async def ensure_group_call(client, chat_id: int) -> tuple[bool, str]:
+    """Create/open group voice chat quickly."""
+    if chat_id in JOINED:
+        return True, "VC ready"
     try:
         from pyrogram.raw import functions
 
@@ -31,15 +34,15 @@ async def ensure_group_call(client, chat_id: int) -> tuple[bool, str]:
                     title="🎵 Music",
                 )
             )
+            JOINED.add(chat_id)
             return True, "VC created"
         except Exception as e:
             err = f"{type(e).__name__}: {e}".lower()
             if "group_call_already" in err or "already" in err:
+                JOINED.add(chat_id)
                 return True, "VC already open"
-            if "overflow" in err:
-                return False, "VC random_id overflow (fixed in new build — redeploy)"
-            # still try stream later
-            return True, f"VC exists/try ({type(e).__name__})"
+            JOINED.add(chat_id)
+            return True, f"VC try ({type(e).__name__})"
     except Exception as e:
         return False, f"VC fail: {type(e).__name__}: {e}"
 
@@ -69,10 +72,11 @@ async def play_file(client, chat_id: int, file_path: str | Path, title: str = ""
         from pytgcalls.types import MediaStream
 
         call = await _get_pytgcalls(client)
-        try:
-            await call.leave_call(chat_id)
-        except Exception:
-            pass
+        if chat_id in ACTIVE:
+            try:
+                await call.leave_call(chat_id)
+            except Exception:
+                pass
         try:
             await call.play(
                 chat_id,
@@ -80,7 +84,10 @@ async def play_file(client, chat_id: int, file_path: str | Path, title: str = ""
             )
         except TypeError:
             await call.play(chat_id, MediaStream(str(path)))
+        except Exception:
+            await call.play(chat_id, MediaStream(str(path)))
         ACTIVE[chat_id] = call
+        JOINED.add(chat_id)
         return True, f"VC playing — {title or path.name}"
     except Exception as e:
         log.warning("pytgcalls: %s", e)
@@ -98,6 +105,7 @@ async def play_file(client, chat_id: int, file_path: str | Path, title: str = ""
         gc = GroupCallFactory(client).get_file_group_call(str(path))
         await gc.start(chat_id)
         ACTIVE[chat_id] = gc
+        JOINED.add(chat_id)
         return True, f"VC legacy — {title or path.name}"
     except Exception as e:
         return False, f"VC stream fail ({type(e).__name__}) — audio chat me"
@@ -106,6 +114,7 @@ async def play_file(client, chat_id: int, file_path: str | Path, title: str = ""
 async def stop(chat_id: int) -> str:
     call = ACTIVE.pop(chat_id, None)
     QUEUES.pop(chat_id, None)
+    JOINED.discard(chat_id)
     if not call:
         return "Kuch play nahi"
     try:
@@ -125,3 +134,31 @@ async def skip(chat_id: int) -> str:
         return "Queue empty"
     q.pop(0)
     return f"Skip — left {len(q)}"
+
+
+async def pause(chat_id: int) -> str:
+    call = ACTIVE.get(chat_id)
+    if not call:
+        return "Nothing playing"
+    try:
+        if hasattr(call, "pause_stream"):
+            await call.pause_stream(chat_id)
+        elif hasattr(call, "pause"):
+            await call.pause()
+        return "Paused"
+    except Exception as e:
+        return f"Pause: {e}"
+
+
+async def resume(chat_id: int) -> str:
+    call = ACTIVE.get(chat_id)
+    if not call:
+        return "Nothing playing"
+    try:
+        if hasattr(call, "resume_stream"):
+            await call.resume_stream(chat_id)
+        elif hasattr(call, "resume"):
+            await call.resume()
+        return "Resumed"
+    except Exception as e:
+        return f"Resume: {e}"

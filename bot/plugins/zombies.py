@@ -17,7 +17,7 @@ async def out(message, text):
         except Exception:
             return None
 
-@app.on_message(filters.command(["zombies", "deleted"], prefixes=P))
+@app.on_message(filters.command(["zombies", "cleanzombies"], prefixes=P))
 async def zombies_cmd(client, message: Message):
     if not message.chat or message.chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
         await out(message, "❌ Sirf group me.")

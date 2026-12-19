@@ -1,5 +1,4 @@
-"""Tools — stats translate download join leave broadcast invite"""
-import asyncio
+"""Tools — stats translate join leave invite (dl/broadcast live in media.py / broadcast.py)"""
 from datetime import datetime, timezone
 from pyrogram import filters
 from pyrogram.types import Message
@@ -68,18 +67,6 @@ async def translate_cmd(client, message: Message):
     text = " ".join(message.command[2:])
     await out(message, f"🌐 **To:** `{lang}`\n**Text:** {text}")
 
-@app.on_message(filters.command(["dl", "download"], prefixes=P))
-async def download_cmd(client, message: Message):
-    if not message.reply_to_message or not message.reply_to_message.media:
-        await out(message, "Reply to media with `.dl`")
-        return
-    status = await out(message, "⬇️ Downloading...")
-    try:
-        path = await message.reply_to_message.download()
-        await status.edit_text(f"✅ `{path}`")
-    except Exception as e:
-        await status.edit_text(f"❌ `{e}`")
-
 @app.on_message(filters.command(["join"], prefixes=P))
 async def join_cmd(client, message: Message):
     if len(message.command) < 2:
@@ -108,26 +95,3 @@ async def invite_cmd(client, message: Message):
         await out(message, f"🔗 {link}")
     except Exception as e:
         await out(message, f"❌ `{e}`")
-
-@app.on_message(filters.command(["broadcast", "bc"], prefixes=P))
-async def broadcast_cmd(client, message: Message):
-    if len(message.command) < 2 and not message.reply_to_message:
-        await out(message, f"Usage: `{P}broadcast <msg>`")
-        return
-    text = message.reply_to_message.text if message.reply_to_message and message.reply_to_message.text else " ".join(message.command[1:])
-    status = await out(message, "📢 Broadcasting...")
-    ok = fail = 0
-    try:
-        async for d in client.get_dialogs():
-            if d.chat.type != ChatType.PRIVATE:
-                continue
-            try:
-                await client.send_message(d.chat.id, text)
-                ok += 1
-            except Exception:
-                fail += 1
-            await asyncio.sleep(0.3)
-    except Exception as e:
-        await status.edit_text(f"❌ `{e}`")
-        return
-    await status.edit_text(f"📢 Done\n✅ {ok} | ❌ {fail}")

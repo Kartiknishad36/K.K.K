@@ -23,7 +23,7 @@ async def afk_on(client: Client, message: Message):
     await _out(message, f"😴 **AFK ON**\nReason: {reason}")
 
 
-@app.on_message(filters.command(["unafk", "back"], prefixes=config.COMMAND_PREFIX))
+@app.on_message(filters.command(["unafk", "afkoff"], prefixes=config.COMMAND_PREFIX))
 async def afk_off(client: Client, message: Message):
     AFK_DATA["on"] = False
     AFK_DATA["reason"] = ""

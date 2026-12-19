@@ -26,10 +26,10 @@ async def add_filter(client, message: Message):
     FILTERS.setdefault(message.chat.id, {})[key] = reply
     await out(message, f"✅ Filter saved: `{key}`")
 
-@app.on_message(filters.command(["stop", "stopfilter", "delfilter"], prefixes=P))
+@app.on_message(filters.command(["stopfilter", "delfilter"], prefixes=P))
 async def del_filter(client, message: Message):
     if len(message.command) < 2:
-        await out(message, f"Usage: `{P}stop <key>`")
+        await out(message, f"Usage: `{P}stopfilter <key>`")
         return
     key = message.command[1].lower()
     removed = FILTERS.get(message.chat.id, {}).pop(key, None)

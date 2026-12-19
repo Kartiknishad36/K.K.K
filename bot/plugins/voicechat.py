@@ -1,47 +1,47 @@
-"""Voice Chat tools"""
-from pyrogram import Client, filters
-from bot.client import app
+"""
+Voice chat helpers — unique commands only.
+.joinvc / .leavevc / .stop live in music.py (no duplicate).
+"""
+from pyrogram import filters
 from pyrogram.types import Message
-from pyrogram.raw import functions, types
+
+from bot.client import app
+from bot.helpers import vc as vcmod
 import config
 
+P = config.COMMAND_PREFIX
 
-@app.on_message(filters.command(["vcinfo", "voicechat"], prefixes=config.COMMAND_PREFIX))
-async def vc_info(client: Client, message: Message):
-    if message.chat.type.name not in ["GROUP", "SUPERGROUP"]:
-        await message.edit_text("Only groups.")
-        return
+
+async def _out(message, text):
     try:
-        full = await client.invoke(
-            functions.channels.GetFullChannel(
-                channel=await client.resolve_peer(message.chat.id)
-            )
-        )
-        call = getattr(full.full_chat, "call", None)
-        if not call:
-            await message.edit_text("📭 No active Voice Chat.")
-            return
-        await message.edit_text(
-            f"**🎙️ VC Info**\n**Chat:** {message.chat.title}\n**Call ID:** `{call.id}`"
-        )
-    except Exception as e:
-        await message.edit_text(f"❌ `{e}`")
+        return await message.reply_text(text)
+    except Exception:
+        try:
+            return await message.edit_text(text)
+        except Exception:
+            return None
 
 
-@app.on_message(filters.command("joinvc", prefixes=config.COMMAND_PREFIX))
-async def join_vc(client: Client, message: Message):
-    await message.edit_text("VC join needs pytgcalls for full support.")
+@app.on_message(filters.command(["vcstatus", "vcinfo"], prefixes=P))
+async def vcstatus_cmd(client, message: Message):
+    active = bool(vcmod.ACTIVE.get(message.chat.id))
+    q = len(vcmod.QUEUES.get(message.chat.id) or [])
+    await _out(
+        message,
+        f"🎙️ <b>VC Status</b>\n"
+        f"Playing: {'Yes' if active else 'No'}\n"
+        f"Queue: {q}\n\n"
+        f"Use: <code>{P}joinvc</code> <code>{P}leavevc</code> <code>{P}play</code> (music plugin)",
+    )
 
 
-@app.on_message(filters.command("leavevc", prefixes=config.COMMAND_PREFIX))
-async def leave_vc(client: Client, message: Message):
-    await message.edit_text("Leave VC requested.")
-
-
-@app.on_message(filters.command("vctitle", prefixes=config.COMMAND_PREFIX))
-async def set_vc_title(client: Client, message: Message):
-    if len(message.command) < 2:
-        await message.edit_text(f"Usage: `{config.COMMAND_PREFIX}vctitle <title>`")
-        return
-    title = " ".join(message.command[1:])
-    await message.edit_text(f"🎙️ VC title: **{title}**")
+@app.on_message(filters.command(["vchelp"], prefixes=P))
+async def vchelp_cmd(client, message: Message):
+    await _out(
+        message,
+        f"🎙️ <b>VC</b>\n"
+        f"<code>{P}play</code> song\n"
+        f"<code>{P}joinvc</code> <code>{P}leavevc</code>\n"
+        f"<code>{P}stop</code> <code>{P}skip</code>\n"
+        f"<code>{P}vcstatus</code>",
+    )

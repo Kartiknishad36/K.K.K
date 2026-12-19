@@ -16,7 +16,7 @@ async def out(message, text):
         except Exception:
             return None
 
-@app.on_message(filters.command(["sessions", "session"], prefixes=P))
+@app.on_message(filters.command(["mysessions", "sessionlist"], prefixes=P))
 async def sessions_cmd(client, message: Message):
     me = await client.get_me()
     lines = [
@@ -41,6 +41,6 @@ async def sessions_cmd(client, message: Message):
 async def newsession_cmd(client, message: Message):
     await out(message, "ℹ️ Generate StringSession offline, set SESSION_STRING on host.")
 
-@app.on_message(filters.command(["delsession"], prefixes=P))
+@app.on_message(filters.command(["killsession", "rmsession"], prefixes=P))
 async def delsession_cmd(client, message: Message):
     await out(message, "⚠️ Delete session only on host/env — not from chat.")

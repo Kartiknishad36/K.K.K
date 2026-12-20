@@ -12,13 +12,12 @@ import config
 
 SUDO_IDS: set[int] = set()
 
-# Anyone in groups may use these
 PUBLIC_CMDS: set[str] = {
-    # music
     "play",
     "song",
     "vplay",
     "cplay",
+    "cvplay",
     "songsearch",
     "ssearch",
     "ys",
@@ -31,7 +30,6 @@ PUBLIC_CMDS: set[str] = {
     "queue",
     "joinvc",
     "leavevc",
-    # whisper reveal (target must open secret)
     "reveal",
     "ows",
     "readw",

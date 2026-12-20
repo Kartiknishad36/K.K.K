@@ -1,5 +1,5 @@
 """
-🎵 Music — FAST: API/yt-dlp + auto-join VC in parallel
+🎵 Music — FAST VC-only (group voice chat). No audio file to chat.
 
 .env:
   MUSIC_API_URL=https://api.babiesiq.tech
@@ -184,7 +184,6 @@ async def resolve_track(query: str) -> dict[str, Any] | None:
 
 
 async def ytdlp_download_audio(url: str, status: Message | None = None) -> Path | None:
-    """Fast audio download — m4a preferred, concurrent fragments, cache reuse."""
     try:
         import yt_dlp
     except ImportError:
@@ -260,7 +259,6 @@ async def api_download(video_id_or_url: str, media_type: str = "audio") -> Path 
             stream_url = None
             try:
                 async with session.get(babies) as resp:
-                    print(f"[music-api] {API_BASE}/api/{kind} → {resp.status}")
                     if resp.status == 200:
                         ctype = (resp.headers.get("content-type") or "").lower()
                         if "json" in ctype or "text" in ctype:
@@ -275,8 +273,8 @@ async def api_download(video_id_or_url: str, media_type: str = "audio") -> Path 
                             if len(body) > 50000:
                                 path.write_bytes(body)
                                 return path
-            except Exception as e:
-                print(f"[music-api] babies: {e}")
+            except Exception:
+                pass
 
             if stream_url:
                 try:
@@ -288,14 +286,13 @@ async def api_download(video_id_or_url: str, media_type: str = "audio") -> Path 
                             if path.exists() and path.stat().st_size > 50000:
                                 return path
                             path.unlink(missing_ok=True)
-                except Exception as e:
-                    print(f"[music-api] stream: {e}")
+                except Exception:
+                    pass
 
             pure = _extract_yt_id(str(vid)) or vid
             params = {"url": pure, "type": "audio" if is_audio else "video", "api_key": API_KEY}
             try:
                 async with session.get(f"{API_BASE}/download", params=params) as resp:
-                    print(f"[music-api] {API_BASE}/download → {resp.status}")
                     if resp.status == 200:
                         ctype = (resp.headers.get("content-type") or "").lower()
                         if any(x in ctype for x in ("json", "html", "text/")):
@@ -316,10 +313,10 @@ async def api_download(video_id_or_url: str, media_type: str = "audio") -> Path 
                             if path.exists() and path.stat().st_size > 50000:
                                 return path
                             path.unlink(missing_ok=True)
-            except Exception as e:
-                print(f"[music-api] download: {e}")
-    except Exception as e:
-        print(f"[music-api] fail: {e}")
+            except Exception:
+                pass
+    except Exception:
+        pass
     return None
 
 
@@ -334,9 +331,7 @@ async def get_audio_file(track: dict, status: Message | None = None) -> Path | N
     if API_KEY and ENABLE_API:
         if status:
             try:
-                await status.edit_text(
-                    f"⬇️ API…\n🎵 <b>{track.get('title', '')}</b>"
-                )
+                await status.edit_text(f"⬇️ API…\n🎵 <b>{track.get('title', '')}</b>")
             except Exception:
                 pass
         p = await api_download(vid or url, "audio")
@@ -356,91 +351,69 @@ async def get_audio_file(track: dict, status: Message | None = None) -> Path | N
 
 
 async def _play_flow(client, message: Message, mode: str = "play"):
-    """Fast path: auto-join VC + download in parallel, then stream."""
+    """VC-only play — kabhi group me audio file mat bhejo."""
     query = _query_from_message(message)
     if not query:
         await _out(
             message,
-            f"🎵 <code>{P}play song name</code> / yt link / reply\n"
-            f"API: <code>{API_BASE}</code> | Key: <code>{'ON' if API_KEY else 'OFF'}</code>",
+            f"🎵 <code>{P}play song</code> / link / reply\n"
+            f"Sirf <b>group VC</b> pe play (file nahi)\n"
+            f"API: <code>{API_BASE}</code>",
         )
         return
 
     chat = message.chat
     is_group = chat and chat.type in (ChatType.GROUP, ChatType.SUPERGROUP)
-    status = await _out(message, f"⚡ Fast search…\n<code>{query[:80]}</code>")
+    if not is_group:
+        await _out(message, "❌ Song sirf <b>group VC</b> me.\nGroup me <code>.play name</code> likho.")
+        return
 
-    # Auto-join VC immediately (parallel with search/download)
-    vc_task = None
-    if is_group:
-        vc_task = asyncio.create_task(vcmod.ensure_group_call(client, chat.id))
+    status = await _out(message, f"⚡ Searching…\n<code>{query[:80]}</code>")
+    vc_task = asyncio.create_task(vcmod.ensure_group_call(client, chat.id))
 
     track = await resolve_track(query)
     if not track:
-        if status:
-            try:
-                await status.edit_text("❌ Song nahi mili")
-            except Exception:
-                pass
+        try:
+            await status.edit_text("❌ Song nahi mili")
+        except Exception:
+            pass
         return
 
     title = track.get("title") or "Track"
-    if status:
-        try:
-            await status.edit_text(f"⬇️ Downloading…\n🎵 <b>{title[:60]}</b>")
-        except Exception:
-            pass
+    try:
+        await status.edit_text(f"⬇️ Audio fetch…\n🎵 <b>{title[:55]}</b>")
+    except Exception:
+        pass
 
     path = await get_audio_file(track, status=status)
     if not path:
-        if status:
-            try:
-                await status.edit_text(
-                    "❌ Download fail\n"
-                    f"• API: <code>{API_BASE}</code> key={'yes' if API_KEY else 'no'}\n"
-                    "• yt-dlp fallback fail"
-                )
-            except Exception:
-                pass
-        return
-
-    if vc_task:
         try:
-            await asyncio.wait_for(vc_task, timeout=8)
+            await status.edit_text("❌ Download fail — API key / yt-dlp check")
         except Exception:
             pass
-
-    vc_line = ""
-    if is_group:
-        if status:
-            try:
-                await status.edit_text(f"🎙️ VC play…\n🎵 <b>{title[:50]}</b>")
-            except Exception:
-                pass
-        ok, info = await vcmod.play_file(client, chat.id, path, title=title)
-        vc_line = f"\n🎙️ <b>VC:</b> {'✅' if ok else '⚠️'} {info}"
-
-    caption = (
-        f"🎵 <b>{title}</b>\n"
-        f"⏱ {track.get('duration', '?')} | ⚡ <code>{mode}</code>\n"
-        f"🔗 {track.get('url', '')}"
-        f"{vc_line}"
-    )
+        return
 
     try:
-        if status:
-            try:
-                await status.edit_text(caption)
-            except Exception:
-                await _out(message, caption)
-        else:
-            await _out(message, caption)
-    except Exception as e:
-        if status:
-            try:
-                await status.edit_text(f"❌ {e}")
-            except Exception:
-                pass
+        await asyncio.wait_for(vc_task, timeout=10)
+    except Exception:
+        pass
+
+    try:
+        await status.edit_text(f"🎙️ VC play…\n🎵 <b>{title[:50]}</b>")
+    except Exception:
+        pass
+
+    ok, info = await vcmod.play_file(client, chat.id, path, title=title)
+    caption = (
+        f"🎵 <b>{title}</b>\n"
+        f"⏱ {track.get('duration', '?')} | <code>{mode}</code>\n"
+        f"🎙️ VC: {'✅ Playing' if ok else '⚠️ ' + info}\n"
+        f"🔗 {track.get('url', '')}"
+    )
+    try:
+        await status.edit_text(caption)
+    except Exception:
+        await _out(message, caption)
 
 
 @app.on_message(filters.command(["play", "song"], prefixes=P))
@@ -458,6 +431,11 @@ async def cplay_cmd(client, message: Message):
     await _play_flow(client, message, mode="cplay")
 
 
+@app.on_message(filters.command(["cvplay"], prefixes=P))
+async def cvplay_cmd(client, message: Message):
+    await _play_flow(client, message, mode="cvplay")
+
+
 @app.on_message(filters.command(["songsearch", "ssearch", "ys"], prefixes=P))
 async def songsearch_cmd(client, message: Message):
     q = _query_from_message(message)
@@ -467,11 +445,10 @@ async def songsearch_cmd(client, message: Message):
     status = await _out(message, f"🔎 <code>{q[:60]}</code>…")
     hits = await yt_search(q, limit=8)
     if not hits:
-        if status:
-            try:
-                await status.edit_text("❌ No results")
-            except Exception:
-                pass
+        try:
+            await status.edit_text("❌ No results")
+        except Exception:
+            pass
         return
     lines = [f"🔎 <b>{q[:40]}</b>", ""]
     for i, h in enumerate(hits, 1):
@@ -480,14 +457,10 @@ async def songsearch_cmd(client, message: Message):
             f"    ⏱ {h.get('duration')} · {h.get('channel')}\n"
             f"    <code>{P}play {h.get('url')}</code>"
         )
-    text = "\n".join(lines)
-    if status:
-        try:
-            await status.edit_text(text)
-            return
-        except Exception:
-            pass
-    await _out(message, text)
+    try:
+        await status.edit_text("\n".join(lines))
+    except Exception:
+        await _out(message, "\n".join(lines))
 
 
 @app.on_message(filters.command(["stop"], prefixes=P))
@@ -520,17 +493,12 @@ async def resume_cmd(client, message: Message):
 
 @app.on_message(filters.command(["queue", "q"], prefixes=P))
 async def queue_cmd(client, message: Message):
-    try:
-        q = vcmod.QUEUES.get(message.chat.id) or []
-        if not q:
-            await _out(message, "📭 Queue empty")
-            return
-        lines = ["📜 <b>Queue</b>", ""]
-        for i, item in enumerate(q[:15], 1):
-            lines.append(f"{i}. {item.get('title', '?')}")
-        await _out(message, "\n".join(lines))
-    except Exception as e:
-        await _out(message, f"Queue: {e}")
+    q = vcmod.QUEUES.get(message.chat.id) or []
+    if not q:
+        await _out(message, "📭 Queue empty")
+        return
+    lines = ["📜 <b>Queue</b>"] + [f"{i}. {it.get('title', '?')}" for i, it in enumerate(q[:15], 1)]
+    await _out(message, "\n".join(lines))
 
 
 @app.on_message(filters.command(["joinvc"], prefixes=P))
@@ -546,14 +514,11 @@ async def leavevc_cmd(client, message: Message):
 
 @app.on_message(filters.command(["musichelp", "mhelp"], prefixes=P))
 async def musichelp_cmd(client, message: Message):
-    key_state = "✅ set" if API_KEY else "not set → yt-dlp"
     await _out(
         message,
-        "🎵 <b>Music (FAST)</b>\n"
-        f"<code>{P}play</code> name / link / reply\n"
-        f"<code>{P}vplay</code> <code>{P}cplay</code>\n"
-        f"<code>{P}stop</code> <code>{P}skip</code> <code>{P}pause</code>\n"
-        f"<code>{P}joinvc</code> auto on play\n\n"
-        f"API: <code>{API_BASE}</code>\n"
-        f"Key: <code>{key_state}</code>",
+        "🎵 <b>Music — Group VC only</b>\n"
+        f"<code>{P}play</code> <code>{P}vplay</code> <code>{P}cplay</code> <code>{P}cvplay</code>\n"
+        f"<code>{P}stop</code> <code>{P}skip</code> <code>{P}pause</code> <code>{P}resume</code>\n"
+        f"<code>{P}joinvc</code> <code>{P}leavevc</code>\n"
+        f"API: <code>{API_BASE}</code> key={'✅' if API_KEY else '❌'}",
     )

@@ -16,6 +16,21 @@ TEXT = f"""
 <code>{P}screentime</code> <code>{P}vf</code> <code>{P}vrobot</code>
 <code>{P}photocheck</code> <code>{P}aiboss</code> <code>{P}remind</code>
 <code>{P}panel</code>
+
+────────────────────
+🚀 <b>NEW POWER FEATURES</b>
+────────────────────
+<code>{P}antidel</code> — anti-delete logger
+<code>{P}ai</code> <code>{P}aiclear</code> — AI chat + memory
+<code>{P}fsub</code> — force subscribe
+<code>{P}panic</code> — emergency mode
+<code>{P}rank</code> <code>{P}top</code> — XP / levels
+<code>{P}raid</code> — raid protect
+<code>{P}sessions</code> <code>{P}noweb</code> — session guard
+<code>{P}tr</code> <code>{P}ocr</code> — translate / OCR
+<code>{P}unote</code> — user notes (CRM)
+<code>{P}bookmark</code> — save for later
+<code>{P}health</code> — account health
 ╚══════════════════╝
 """
 async def _out(m, t):

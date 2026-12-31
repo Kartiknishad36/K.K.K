@@ -1,8 +1,6 @@
-"""Voice Chat helper — join + play only, NEVER end/discard group VC.
+"""VC helper — reliable audio play (local file preferred).
 
-- Does not call DiscardGroupCall
-- leave_call = bot exits stream only (group VC stays open for others)
-- Queue + auto-next + auto-leave (bot only) when queue empty
+Join + play only. Never discard group VC.
 """
 from __future__ import annotations
 
@@ -54,10 +52,6 @@ async def resolve_channel_id(client, chat_id: int) -> int:
 
 
 async def ensure_group_call(client, chat_id: int) -> tuple[bool, str]:
-    """
-    Soft ensure: try create if missing, but NEVER fail if already open.
-    We do NOT discard or end existing VC.
-    """
     if chat_id in JOINED:
         return True, "VC ready"
     try:
@@ -72,68 +66,82 @@ async def ensure_group_call(client, chat_id: int) -> tuple[bool, str]:
                     title="Music",
                 )
             )
-            JOINED.add(chat_id)
-            return True, "VC started"
         except Exception as e:
-            # already open / no rights / etc → still OK, play() will join
             err = f"{type(e).__name__}: {e}".lower()
-            JOINED.add(chat_id)
-            if any(
+            if not any(
                 x in err
                 for x in (
                     "group_call_already",
                     "already_started",
                     "already",
                     "groupcall_already",
-                    "groupcall_already_started",
                 )
             ):
-                return True, "VC already open"
-            # other errors: still try play later
-            log.debug("CreateGroupCall soft fail: %s", e)
-            return True, f"VC present/try ({type(e).__name__})"
+                log.debug("CreateGroupCall: %s", e)
+        JOINED.add(chat_id)
+        return True, "VC ready"
     except Exception as e:
-        # resolve_peer fail etc — still let play attempt
-        log.warning("ensure_group_call: %s", e)
         JOINED.add(chat_id)
         return True, f"VC soft ({type(e).__name__})"
+
+
+async def _unmute_self(client, chat_id: int):
+    """Try unmute bot in group call so audio is heard."""
+    try:
+        from pyrogram.raw import functions, types
+
+        peer = await client.resolve_peer(chat_id)
+        # get call
+        try:
+            full = await client.invoke(
+                functions.channels.GetFullChannel(channel=peer)
+                if hasattr(functions, "channels")
+                else None
+            )
+        except Exception:
+            full = None
+        try:
+            call = await _get_pytgcalls(client)
+            if hasattr(call, "mute"):
+                await call.mute(chat_id, False)
+            if hasattr(call, "unmute"):
+                await call.unmute(chat_id)
+        except Exception as e:
+            log.debug("unmute: %s", e)
+    except Exception as e:
+        log.debug("_unmute_self: %s", e)
 
 
 async def _on_stream_end(chat_id: int):
     log.info("stream end chat=%s q=%s", chat_id, queue_len(chat_id))
     _PLAYING.pop(chat_id, None)
-
     q = QUEUES.get(chat_id) or []
     if not q:
-        # bot leaves stream only — does NOT discard group VC for everyone
         await leave_only(chat_id)
-        log.info("queue empty → bot left stream %s (VC not discarded)", chat_id)
         return
-
     item = q.pop(0)
     client = _CLIENT_REF.get(chat_id)
     if not client:
-        log.warning("no client for auto-next %s", chat_id)
         return
-
     title = item.get("title") or "Next"
     video = bool(item.get("video"))
-    source = item.get("stream") or item.get("url") or item.get("path")
+    source = item.get("path") or item.get("stream") or item.get("url")
     if not source:
         await _on_stream_end(chat_id)
         return
-
     try:
-        if str(source).startswith("http"):
+        if Path(str(source)).exists():
+            await play_file(client, chat_id, source, title=title, video=video, force=True)
+        elif str(source).startswith("http"):
             await play_url(client, chat_id, source, title=title, video=video, force=True)
         else:
-            await play_file(client, chat_id, source, title=title, video=video, force=True)
+            await _on_stream_end(chat_id)
     except Exception as e:
         log.exception("auto-next: %s", e)
         await _on_stream_end(chat_id)
 
 
-def _bind_stream_end(call, client):
+def _bind_stream_end(call):
     cid = id(call)
     if cid in _HANDLERS_BOUND:
         return
@@ -168,7 +176,6 @@ def _bind_stream_end(call, client):
 
         try:
             call.on_update(fl.stream_end)(_handler)
-            log.info("stream_end bound")
             return
         except Exception:
             pass
@@ -184,34 +191,6 @@ def _bind_stream_end(call, client):
     except Exception:
         pass
 
-    for name in ("on_stream_end", "on_closed_voice_chat"):
-        try:
-            deco = getattr(call, name, None)
-            if callable(deco):
-                deco(_handler)
-                return
-        except Exception:
-            pass
-
-    asyncio.create_task(_watchdog_loop())
-
-
-async def _watchdog_loop():
-    while True:
-        await asyncio.sleep(12)
-        for chat_id in list(_PLAYING.keys()):
-            call = ACTIVE.get(chat_id)
-            if not call:
-                continue
-            try:
-                playing = True
-                if hasattr(call, "is_playing"):
-                    playing = await call.is_playing(chat_id)
-                if playing is False:
-                    await _on_stream_end(chat_id)
-            except Exception:
-                pass
-
 
 async def _get_pytgcalls(client):
     cid = id(client)
@@ -222,70 +201,52 @@ async def _get_pytgcalls(client):
     call = PyTgCalls(client)
     await call.start()
     _CLIENT_CALLS[cid] = call
-    _bind_stream_end(call, client)
+    _bind_stream_end(call)
     return call
 
 
 def _media_stream(source: str, video: bool = False):
+    """
+    Official style MediaStream.
+    ffmpeg_parameters must be str | None (NOT dict) on modern py-tgcalls.
+    """
     from pytgcalls.types import MediaStream
 
-    ff_before = "-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5"
-    if video:
+    # Prefer simplest constructor — most reliable for audio
+    if not video:
         try:
             return MediaStream(
                 source,
-                ffmpeg_parameters={
-                    "before_options": ff_before,
-                    "options": "-preset ultrafast",
-                },
+                video_flags=MediaStream.Flags.IGNORE,
             )
-        except TypeError:
+        except Exception:
+            pass
+        try:
             return MediaStream(source)
+        except Exception as e:
+            log.error("MediaStream audio fail: %s", e)
+            raise
+
+    # video
     try:
-        if hasattr(MediaStream, "Flags"):
-            try:
-                return MediaStream(
-                    source,
-                    video_flags=MediaStream.Flags.IGNORE,
-                    ffmpeg_parameters={
-                        "before_options": ff_before,
-                        "options": "-vn",
-                    },
-                )
-            except TypeError:
-                return MediaStream(source, video_flags=MediaStream.Flags.IGNORE)
-    except Exception:
-        pass
-    try:
-        return MediaStream(
-            source,
-            ffmpeg_parameters={"before_options": ff_before, "options": "-vn"},
-        )
-    except TypeError:
         return MediaStream(source)
+    except Exception as e:
+        log.error("MediaStream video fail: %s", e)
+        raise
 
 
 async def leave_only(chat_id: int) -> str:
-    """Bot leaves the call stream. Does NOT discard group voice chat."""
     call = ACTIVE.pop(chat_id, None)
     _PLAYING.pop(chat_id, None)
     JOINED.discard(chat_id)
-    # keep _CLIENT_REF for possible re-play
     if not call:
         return "Not in VC"
     try:
         if hasattr(call, "leave_call"):
             await call.leave_call(chat_id)
-        # DO NOT call discard / stop group call raw API
     except Exception as e:
-        err = str(e).lower()
-        # ignore already left / invalid
-        if "not in" in err or "groupcall" in err or "400" in err:
-            log.debug("leave_only ignore: %s", e)
-        else:
-            log.warning("leave_only: %s", e)
-            return f"Leave: {e}"
-    return "Left stream (VC stays open)"
+        log.debug("leave_only: %s", e)
+    return "Left stream (group VC stays)"
 
 
 async def _start_stream(
@@ -296,50 +257,54 @@ async def _start_stream(
     video: bool,
 ) -> tuple[bool, str]:
     async with _lock(chat_id):
+        # local file must exist
+        is_local = not str(source).startswith("http")
+        if is_local:
+            p = Path(source)
+            if not p.exists() or p.stat().st_size < 1000:
+                return False, f"file missing/small: {source}"
+
         await ensure_group_call(client, chat_id)
         call = await _get_pytgcalls(client)
         _CLIENT_REF[chat_id] = client
 
-        stream = _media_stream(source, video=video)
-
-        # Attempt 1: direct play (join + stream). Do NOT leave first.
+        # If already in call, replace stream without full leave when possible
         try:
+            stream = _media_stream(source, video=video)
             await call.play(chat_id, stream)
-            ACTIVE[chat_id] = call
-            JOINED.add(chat_id)
-            _PLAYING[chat_id] = {"title": title, "source": source, "video": video}
-            kind = "VIDEO" if video else "AUDIO"
-            return True, f"VC {kind} — {title or source[:40]}"
         except Exception as e1:
-            log.warning("play attempt1: %s", e1)
-
-        # Attempt 2: leave bot stream only, short wait, play again
-        try:
+            log.warning("play #1 failed: %s — retry after leave", e1)
             try:
                 await call.leave_call(chat_id)
             except Exception:
                 pass
-            await asyncio.sleep(0.6)
+            await asyncio.sleep(0.8)
             JOINED.discard(chat_id)
             await ensure_group_call(client, chat_id)
-            stream = _media_stream(source, video=video)
-            await call.play(chat_id, stream)
-            ACTIVE[chat_id] = call
-            JOINED.add(chat_id)
-            _PLAYING[chat_id] = {"title": title, "source": source, "video": video}
-            return True, f"VC — {title}"
-        except Exception as e2:
-            log.exception("play attempt2: %s", e2)
-            _PLAYING.pop(chat_id, None)
-            ACTIVE.pop(chat_id, None)
-            msg = str(e2)
-            if "400" in msg or "BadRequest" in msg:
-                return (
-                    False,
-                    "VC join fail (400). Group me VC ON rakho, bot ko "
-                    "VC permission / admin do, thodi der baad .play dubara.",
-                )
-            return False, f"VC fail ({type(e2).__name__}: {e2})"
+            try:
+                stream = _media_stream(source, video=video)
+                await call.play(chat_id, stream)
+            except Exception as e2:
+                log.exception("play #2 failed: %s", e2)
+                _PLAYING.pop(chat_id, None)
+                return False, f"VC play fail: {type(e2).__name__}: {e2}"
+
+        ACTIVE[chat_id] = call
+        JOINED.add(chat_id)
+        _PLAYING[chat_id] = {"title": title, "source": source, "video": video}
+
+        # unmute so others hear
+        await asyncio.sleep(0.3)
+        await _unmute_self(client, chat_id)
+        try:
+            if hasattr(call, "mute"):
+                await call.mute(chat_id, False)
+        except Exception:
+            pass
+
+        kind = "VIDEO" if video else "AUDIO"
+        log.info("playing %s chat=%s src=%s", kind, chat_id, str(source)[:80])
+        return True, f"VC {kind} — {title or Path(source).name}"
 
 
 async def play_file(
@@ -351,7 +316,7 @@ async def play_file(
     force: bool = False,
 ) -> tuple[bool, str]:
     path = Path(file_path)
-    if not path.exists() or path.stat().st_size < 500:
+    if not path.exists() or path.stat().st_size < 1000:
         return False, "media file missing / too small"
 
     if is_playing(chat_id) and not force:
@@ -372,6 +337,7 @@ async def play_url(
     video: bool = False,
     force: bool = False,
 ) -> tuple[bool, str]:
+    """Direct URL play — less reliable; prefer download then play_file."""
     if not url or not str(url).startswith("http"):
         return False, "invalid stream url"
 
@@ -392,7 +358,6 @@ async def enqueue(chat_id: int, item: dict) -> int:
 
 
 async def stop(chat_id: int) -> str:
-    """Stop playback + clear queue + bot leaves stream. VC for others stays."""
     QUEUES.pop(chat_id, None)
     msg = await leave_only(chat_id)
     _CLIENT_REF.pop(chat_id, None)
@@ -403,29 +368,21 @@ async def skip(chat_id: int) -> str:
     q = QUEUES.get(chat_id) or []
     client = _CLIENT_REF.get(chat_id)
     _PLAYING.pop(chat_id, None)
-
     if not q:
         await leave_only(chat_id)
         return "Queue empty — bot left stream"
-
     item = q.pop(0)
     title = item.get("title") or "Next"
     if not client:
-        return f"Next: {title} (re-run .play)"
-
-    source = item.get("stream") or item.get("url") or item.get("path")
+        return f"Next: {title}"
+    source = item.get("path") or item.get("stream") or item.get("url")
     video = bool(item.get("video"))
     if not source:
         return await skip(chat_id)
-
-    if str(source).startswith("http"):
-        ok, info = await play_url(
-            client, chat_id, source, title=title, video=video, force=True
-        )
+    if Path(str(source)).exists():
+        ok, info = await play_file(client, chat_id, source, title=title, video=video, force=True)
     else:
-        ok, info = await play_file(
-            client, chat_id, source, title=title, video=video, force=True
-        )
+        ok, info = await play_url(client, chat_id, source, title=title, video=video, force=True)
     return f"Skipped → {info}" if ok else f"Skip fail: {info}"
 
 

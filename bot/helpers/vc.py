@@ -1,4 +1,4 @@
-"""Voice Chat helper — PyTgCalls 2.x, VC-only stream (no chat audio)."""
+"""Voice Chat helper — PyTgCalls 2.x, VC-only stream (URL or file)."""
 from __future__ import annotations
 
 import asyncio
@@ -60,7 +60,8 @@ async def _get_pytgcalls(client):
     return call
 
 
-def _media_stream(path: str, video: bool = False):
+def _media_stream(source: str, video: bool = False):
+    """Build MediaStream from local path or HTTP URL."""
     from pytgcalls.types import MediaStream
 
     flags = None
@@ -69,15 +70,39 @@ def _media_stream(path: str, video: bool = False):
             flags = MediaStream.Flags.IGNORE
     except Exception:
         flags = None
+
+    kwargs = {}
+    # ffmpeg params help remote URLs
+    try:
+        kwargs["ffmpeg_parameters"] = {
+            "before_options": "-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5",
+            "options": "-vn",
+        }
+        if video:
+            kwargs["ffmpeg_parameters"]["options"] = ""
+    except Exception:
+        pass
+
     if flags is not None:
         try:
-            return MediaStream(path, video_flags=flags)
+            return MediaStream(source, video_flags=flags, **kwargs)
+        except TypeError:
+            try:
+                return MediaStream(source, video_flags=flags)
+            except Exception:
+                pass
         except Exception:
             pass
-    return MediaStream(path)
+
+    try:
+        return MediaStream(source, **kwargs)
+    except TypeError:
+        return MediaStream(source)
 
 
-async def play_file(client, chat_id: int, file_path: str | Path, title: str = "", video: bool = False) -> tuple[bool, str]:
+async def play_file(
+    client, chat_id: int, file_path: str | Path, title: str = "", video: bool = False
+) -> tuple[bool, str]:
     path = Path(file_path)
     if not path.exists() or path.stat().st_size < 500:
         return False, "media file missing / too small"
@@ -93,7 +118,7 @@ async def play_file(client, chat_id: int, file_path: str | Path, title: str = ""
                 await call.leave_call(chat_id)
             except Exception:
                 pass
-            await asyncio.sleep(0.3)
+            await asyncio.sleep(0.25)
 
         stream = _media_stream(str(path), video=video)
         await call.play(chat_id, stream)
@@ -102,18 +127,24 @@ async def play_file(client, chat_id: int, file_path: str | Path, title: str = ""
         _PLAYING[chat_id] = {"title": title, "path": str(path), "video": video}
         return True, f"VC playing — {title or path.name}"
     except Exception as e:
-        log.exception("pytgcalls play failed: %s", e)
+        log.exception("pytgcalls play_file failed: %s", e)
         return (
             False,
             f"VC stream fail ({type(e).__name__}: {e}). "
-            "Install ffmpeg + py-tgcalls, open group VC, ensure userbot can manage VC.",
+            "ffmpeg + py-tgcalls chahiye, group VC open rakho.",
         )
 
 
-async def play_url(client, chat_id: int, url: str, title: str = "", video: bool = False) -> tuple[bool, str]:
+async def play_url(
+    client, chat_id: int, url: str, title: str = "", video: bool = False
+) -> tuple[bool, str]:
+    if not url or not str(url).startswith("http"):
+        return False, "invalid stream url"
+
     ok, msg = await ensure_group_call(client, chat_id)
     if not ok:
         log.warning("ensure_group_call: %s", msg)
+
     try:
         call = await _get_pytgcalls(client)
         if chat_id in ACTIVE:
@@ -122,15 +153,16 @@ async def play_url(client, chat_id: int, url: str, title: str = "", video: bool 
             except Exception:
                 pass
             await asyncio.sleep(0.2)
-        stream = _media_stream(url, video=video)
+
+        stream = _media_stream(str(url), video=video)
         await call.play(chat_id, stream)
         ACTIVE[chat_id] = call
         JOINED.add(chat_id)
         _PLAYING[chat_id] = {"title": title, "url": url, "video": video}
-        return True, f"VC streaming — {title or url}"
+        return True, f"VC streaming — {title or 'URL'}"
     except Exception as e:
         log.warning("play_url failed: %s", e)
-        return False, f"URL stream fail ({type(e).__name__})"
+        return False, f"URL stream fail ({type(e).__name__}: {e})"
 
 
 async def enqueue(chat_id: int, item: dict) -> int:

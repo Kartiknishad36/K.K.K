@@ -1,16 +1,14 @@
 """
-Music — API-based VC player (no yt-dlp).
+Music — API stream to Group/Channel VC (audio + video).
 
-Env:
-  MUSIC_API_URL  e.g. https://api.babiesiq.tech  or  https://api.artistbotsapi.bond  or  https://babyapi.pro
-  MUSIC_API_KEY  your key
-  STREAM_MODE=true  → stream URL direct to VC (fast)
+.env:
+  MUSIC_API_URL=https://api.babiesiq.tech
+  MUSIC_API_KEY=your_key
+  STREAM_MODE=true
 
-Features:
-  - .play command auto-deleted
-  - Thumbnail (DP) + title card
-  - Inline control buttons
-  - VC-only play (no audio file spam in chat)
+Commands:
+  .play  .vplay  .cplay  .cvplay
+  .stop .skip .pause .resume .queue .joinvc .leavevc
 """
 from __future__ import annotations
 
@@ -18,6 +16,7 @@ import asyncio
 import re
 from pathlib import Path
 from typing import Any, Optional
+from urllib.parse import quote
 
 import aiohttp
 from pyrogram import filters
@@ -27,7 +26,6 @@ from pyrogram.types import (
     InlineKeyboardMarkup,
     InlineKeyboardButton,
     CallbackQuery,
-    InputMediaPhoto,
 )
 
 from bot.client import app, logger
@@ -43,8 +41,7 @@ YT_ID_RE = re.compile(
 )
 URL_RE = re.compile(r"https?://\S+")
 
-# chat_id -> last status message id (for edits)
-_STATUS: dict[int, int] = {}
+ALLOWED_CHATS = (ChatType.GROUP, ChatType.SUPERGROUP, ChatType.CHANNEL)
 
 
 def _api_base() -> str:
@@ -55,26 +52,12 @@ def _api_key() -> str:
     return (getattr(config, "MUSIC_API_KEY", "") or "").strip()
 
 
-def _stream_mode() -> bool:
-    return bool(getattr(config, "STREAM_MODE", True))
-
-
-async def _del(message: Message, delay: float = 0.15):
+async def _del(message: Message, delay: float = 0.12):
     try:
         await asyncio.sleep(delay)
         await message.delete()
     except Exception:
         pass
-
-
-async def _out(m: Message, text: str):
-    try:
-        return await m.reply_text(text)
-    except Exception:
-        try:
-            return await m.edit_text(text)
-        except Exception:
-            return None
 
 
 def _query(message: Message) -> str:
@@ -91,7 +74,6 @@ def _query(message: Message) -> str:
 
 
 def _controls(chat_id: int) -> InlineKeyboardMarkup:
-    """Colored-style control row (emoji labels)."""
     cid = str(chat_id)
     return InlineKeyboardMarkup(
         [
@@ -108,118 +90,101 @@ def _controls(chat_id: int) -> InlineKeyboardMarkup:
     )
 
 
-def _card_caption(title: str, duration: str, requester: str, status: str) -> str:
+def _caption(title: str, duration: str, requester: str, status: str, mode: str) -> str:
     return (
-        f"🎵 <b>{title}</b>\n"
+        f"{'🎬' if mode == 'video' else '🎵'} <b>{title}</b>\n"
         f"⏱ <code>{duration or '—'}</code>\n"
         f"👤 {requester}\n"
         f"📡 <b>{status}</b>\n"
+        f"📺 Mode: <code>{mode}</code>\n"
         f"━━━━━━━━━━━━━━\n"
-        f"⚡ API stream · VC only"
+        f"⚡ API → VC stream"
     )
 
 
-async def api_song(query: str, video: bool = False) -> Optional[dict[str, Any]]:
-    """
-    Call music API (BabyAPI / ArtistBots / BabiesIQ compatible).
-
-    Tries:
-      GET {base}/api/song?query=...&api=KEY
-      GET {base}/api/song?query=...&download=true&api=KEY
-      GET {base}/song?query=...&api=KEY
-    """
+async def api_media(query: str, video: bool = False) -> Optional[dict[str, Any]]:
     base = _api_base()
     key = _api_key()
     if not base or not key:
         return None
 
     kind = "video" if video else "song"
-    headers = {"User-Agent": "YashiUserbot/1.0"}
-    candidates = [
-        f"{base}/api/{kind}?query={{q}}&api={{k}}",
-        f"{base}/api/{kind}?query={{q}}&download=true&api={{k}}",
-        f"{base}/{kind}?query={{q}}&api={{k}}",
-        f"{base}/api/search?query={{q}}&api={{k}}",
-        f"{base}/search?query={{q}}&api={{k}}",
+    q = quote(query, safe="")
+    paths = [
+        f"{base}/api/{kind}?query={q}&api={key}",
+        f"{base}/api/{kind}?query={q}&download=true&api={key}",
+        f"{base}/{kind}?query={q}&api={key}",
+        f"{base}/api/search?query={q}&api={key}",
+        f"{base}/search?query={q}&api={key}",
     ]
+    # also try song endpoint for video fallback metadata
+    if video:
+        paths.append(f"{base}/api/song?query={q}&api={key}")
 
-    timeout = aiohttp.ClientTimeout(total=25)
+    timeout = aiohttp.ClientTimeout(total=30)
+    headers = {"User-Agent": "YashiUserbot/2.0"}
+
     async with aiohttp.ClientSession(timeout=timeout, headers=headers) as session:
-        for tmpl in candidates:
-            url = tmpl.format(q=aiohttp.helpers.quote(query, safe=""), k=key)
-            # aiohttp.helpers.quote may not exist on all versions
-            try:
-                from urllib.parse import quote
-
-                url = tmpl.format(q=quote(query, safe=""), k=key)
-            except Exception:
-                url = tmpl.replace("{q}", query).replace("{k}", key)
-
+        for url in paths:
             try:
                 async with session.get(url) as resp:
                     if resp.status != 200:
                         continue
                     ctype = (resp.headers.get("Content-Type") or "").lower()
                     if "json" not in ctype and "text" not in ctype:
-                        # maybe direct audio redirect
                         return {
                             "title": query[:80],
                             "duration": "?",
                             "thumb": None,
                             "stream": str(resp.url),
-                            "url": str(resp.url),
                         }
                     data = await resp.json(content_type=None)
             except Exception as e:
-                logger.debug("api try fail %s: %s", url, e)
+                logger.debug("api %s: %s", url, e)
                 continue
 
             if not isinstance(data, dict):
                 continue
 
-            # normalize common shapes
-            stream = (
-                data.get("stream")
-                or data.get("link")
-                or data.get("url")
-                or data.get("download")
-                or data.get("audio")
-                or data.get("audio_url")
-                or (data.get("result") or {}).get("stream")
-                or (data.get("data") or {}).get("stream")
+            def pick(d, *keys):
+                for k in keys:
+                    v = d.get(k)
+                    if v:
+                        return v
+                return None
+
+            stream = pick(
+                data, "stream", "link", "url", "download", "audio", "audio_url", "video"
             )
-            title = (
-                data.get("title")
-                or data.get("name")
-                or (data.get("result") or {}).get("title")
-                or (data.get("data") or {}).get("title")
-                or query[:80]
-            )
+            nested = data.get("result") or data.get("data") or {}
+            if not stream and isinstance(nested, dict):
+                stream = pick(
+                    nested, "stream", "link", "url", "download", "audio", "video"
+                )
+
+            title = pick(data, "title", "name") or (
+                pick(nested, "title", "name") if isinstance(nested, dict) else None
+            ) or query[:80]
             duration = str(
-                data.get("duration")
-                or data.get("time")
-                or (data.get("result") or {}).get("duration")
+                pick(data, "duration", "time")
+                or (pick(nested, "duration") if isinstance(nested, dict) else None)
                 or "?"
             )
-            thumb = (
-                data.get("thumb")
-                or data.get("thumbnail")
-                or data.get("image")
-                or data.get("cover")
-                or (data.get("result") or {}).get("thumb")
-                or (data.get("data") or {}).get("thumbnail")
+            thumb = pick(data, "thumb", "thumbnail", "image", "cover") or (
+                pick(nested, "thumb", "thumbnail") if isinstance(nested, dict) else None
             )
-            vid = data.get("id") or data.get("video_id") or ""
+            vid = pick(data, "id", "video_id") or (
+                pick(nested, "id") if isinstance(nested, dict) else None
+            )
 
-            # list results → take first
             results = data.get("results") or data.get("items") or []
             if not stream and isinstance(results, list) and results:
                 first = results[0] if isinstance(results[0], dict) else {}
-                stream = first.get("stream") or first.get("url") or first.get("link")
-                title = first.get("title") or title
-                duration = str(first.get("duration") or duration)
-                thumb = first.get("thumb") or first.get("thumbnail") or thumb
-                vid = first.get("id") or vid
+                stream = pick(first, "stream", "url", "link", "download", "video")
+                title = pick(first, "title", "name") or title
+                duration = str(pick(first, "duration") or duration)
+                thumb = pick(first, "thumb", "thumbnail") or thumb
+                vid = pick(first, "id") or vid
 
             if stream:
                 return {
@@ -227,14 +192,13 @@ async def api_song(query: str, video: bool = False) -> Optional[dict[str, Any]]:
                     "duration": duration,
                     "thumb": thumb,
                     "stream": stream,
-                    "url": stream,
-                    "id": vid,
+                    "id": vid or "",
                 }
     return None
 
 
 async def yt_thumb(video_id: str) -> Optional[str]:
-    if not video_id or len(video_id) < 6:
+    if not video_id or len(str(video_id)) < 6:
         return None
     return f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"
 
@@ -242,93 +206,120 @@ async def yt_thumb(video_id: str) -> Optional[str]:
 async def resolve_track(q: str, video: bool = False) -> Optional[dict]:
     if not q:
         return None
-
-    # extract yt id for better thumb
     m = YT_ID_RE.search(q)
     vid = m.group(1) if m else None
-
-    track = await api_song(q, video=video)
+    track = await api_media(q, video=video)
     if track:
-        if not track.get("thumb") and (vid or track.get("id")):
+        if not track.get("thumb"):
             track["thumb"] = await yt_thumb(vid or track.get("id") or "")
         return track
-
-    # no API / fail
     return None
 
 
-async def _send_card(
-    client,
-    message: Message,
-    title: str,
-    duration: str,
-    thumb: Optional[str],
-    status: str,
-):
-    req = message.from_user.mention if message.from_user else "User"
-    cap = _card_caption(title, duration, req, status)
-    kb = _controls(message.chat.id)
+async def _target_chat_id(client, message: Message, channel_mode: bool) -> int:
+    """
+    channel_mode (.cplay/.cvplay):
+      - if in group with linked channel → play on linked channel VC
+      - if already in channel → that channel
+      - else current chat
+    """
+    chat_id = message.chat.id
+    if not channel_mode:
+        return chat_id
+    if message.chat.type == ChatType.CHANNEL:
+        return chat_id
+    # group → linked channel
+    linked = await vcmod.resolve_channel_id(client, chat_id)
+    return linked
+
+
+async def _send_card(client, chat_id, title, duration, thumb, status, mode, requester, ctrl_chat_id):
+    cap = _caption(title, duration, requester, status, mode)
+    kb = _controls(ctrl_chat_id)
     try:
         if thumb:
             return await client.send_photo(
-                message.chat.id,
+                chat_id,
                 photo=thumb,
                 caption=cap,
                 reply_markup=kb,
                 parse_mode=ParseMode.HTML,
             )
     except Exception as e:
-        logger.debug("thumb send fail: %s", e)
+        logger.debug("thumb: %s", e)
     return await client.send_message(
-        message.chat.id,
-        cap,
-        reply_markup=kb,
-        parse_mode=ParseMode.HTML,
+        chat_id, cap, reply_markup=kb, parse_mode=ParseMode.HTML
     )
 
 
-async def _play_flow(client, message: Message, video: bool = False):
-    # delete user command ASAP
+async def _download_stream(url: str, name: str, video: bool) -> Optional[Path]:
+    safe = re.sub(r"[^\w\-]+", "_", name)[:40] or "track"
+    ext = "mp4" if video else "mp3"
+    dest = DOWNLOAD_DIR / f"{safe}.{ext}"
+    try:
+        timeout = aiohttp.ClientTimeout(total=120)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.get(url) as resp:
+                if resp.status != 200:
+                    return None
+                data = await resp.read()
+                if len(data) < 2000:
+                    return None
+                dest.write_bytes(data)
+                return dest
+    except Exception as e:
+        logger.warning("dl stream: %s", e)
+        return None
+
+
+async def _play_flow(
+    client,
+    message: Message,
+    video: bool = False,
+    channel_mode: bool = False,
+):
     asyncio.create_task(_del(message))
 
     q = _query(message)
     if not q:
         await client.send_message(
             message.chat.id,
-            f"🎵 Usage: <code>{P}play song name / link</code>\nVC only · API stream",
+            f"🎵 <code>{P}play name</code> · <code>{P}vplay</code> video\n"
+            f"📢 <code>{P}cplay</code> / <code>{P}cvplay</code> channel VC",
             parse_mode=ParseMode.HTML,
         )
         return
 
-    if message.chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP, ChatType.CHANNEL):
-        await client.send_message(message.chat.id, "❌ Sirf group / channel VC me.")
+    if message.chat.type not in ALLOWED_CHATS:
+        await client.send_message(message.chat.id, "❌ Group / Channel me use karo.")
         return
 
     if not _api_base() or not _api_key():
         await client.send_message(
             message.chat.id,
-            "❌ <b>MUSIC_API_URL</b> / <b>MUSIC_API_KEY</b> set nahi hai.\n"
-            "`.env` me add karo — yt-dlp band hai, sirf API.",
+            "❌ <b>MUSIC_API_URL</b> + <b>MUSIC_API_KEY</b> set karo (.env)\n"
+            "yt-dlp band — sirf API stream.",
             parse_mode=ParseMode.HTML,
         )
         return
 
-    # searching card
+    target_id = await _target_chat_id(client, message, channel_mode)
+    mode = "video" if video else "audio"
+    where = "channel" if channel_mode or message.chat.type == ChatType.CHANNEL else "group"
+
     status_msg = await client.send_message(
         message.chat.id,
-        f"🔎 Searching…\n<code>{q[:80]}</code>",
+        f"🔎 Searching ({mode}/{where})…\n<code>{q[:70]}</code>",
         parse_mode=ParseMode.HTML,
     )
 
-    # start VC early (parallel)
-    vc_task = asyncio.create_task(vcmod.ensure_group_call(client, message.chat.id))
-
+    vc_task = asyncio.create_task(vcmod.ensure_group_call(client, target_id))
     track = await resolve_track(q, video=video)
+
     if not track or not track.get("stream"):
         try:
             await status_msg.edit_text(
-                f"❌ Song nahi mila / API fail\n<code>{q[:60]}</code>\n"
-                f"Key / URL check karo.",
+                f"❌ Not found / API fail\n<code>{q[:60]}</code>",
                 parse_mode=ParseMode.HTML,
             )
         except Exception:
@@ -342,87 +333,83 @@ async def _play_flow(client, message: Message, video: bool = False):
 
     try:
         await status_msg.edit_text(
-            f"⚡ Streaming…\n<b>{title[:70]}</b>",
+            f"⚡ Joining VC + stream…\n<b>{title[:70]}</b>\nTarget: <code>{target_id}</code>",
             parse_mode=ParseMode.HTML,
         )
     except Exception:
         pass
 
-    await vc_task  # ensure VC ready
+    await vc_task
 
-    # Prefer direct URL stream (fast) — no local download
     ok, info = await vcmod.play_url(
-        client, message.chat.id, stream, title=title, video=video
+        client, target_id, stream, title=title, video=video
     )
 
-    # if URL stream fails, try download once via API stream save
     if not ok:
-        path = await _download_stream(stream, track.get("id") or "track")
+        path = await _download_stream(stream, track.get("id") or title, video=video)
         if path:
             ok, info = await vcmod.play_file(
-                client, message.chat.id, path, title=title, video=video
+                client, target_id, path, title=title, video=video
             )
 
-    # replace status with nice card
     try:
         await status_msg.delete()
     except Exception:
         pass
 
+    req = message.from_user.mention if message.from_user else "User"
     st = "🟢 Playing" if ok else f"🔴 {info}"
-    card = await _send_card(client, message, title, duration, thumb, st)
-    if card:
-        _STATUS[message.chat.id] = card.id
+    await _send_card(
+        client,
+        message.chat.id,
+        title,
+        duration,
+        thumb,
+        st,
+        mode,
+        req,
+        target_id,
+    )
 
     if ok:
         await vcmod.enqueue(
-            message.chat.id,
-            {"title": title, "stream": stream, "thumb": thumb},
+            target_id,
+            {"title": title, "stream": stream, "thumb": thumb, "video": video},
         )
-
-
-async def _download_stream(url: str, name: str) -> Optional[Path]:
-    """Fallback: save stream URL to disk for MediaStream(path)."""
-    safe = re.sub(r"[^\w\-]+", "_", name)[:40] or "track"
-    dest = DOWNLOAD_DIR / f"{safe}.mp3"
-    try:
-        timeout = aiohttp.ClientTimeout(total=90)
-        async with aiohttp.ClientSession(timeout=timeout) as session:
-            async with session.get(url) as resp:
-                if resp.status != 200:
-                    return None
-                data = await resp.read()
-                if len(data) < 1000:
-                    return None
-                dest.write_bytes(data)
-                return dest
-    except Exception as e:
-        logger.warning("download_stream: %s", e)
-        return None
 
 
 # ── commands ─────────────────────────────────────────────
 
 @app.on_message(filters.command(["play", "song"], prefixes=P))
 async def play_cmd(client, message: Message):
-    await _play_flow(client, message, video=False)
+    await _play_flow(client, message, video=False, channel_mode=False)
 
 
 @app.on_message(filters.command(["vplay"], prefixes=P))
 async def vplay_cmd(client, message: Message):
-    await _play_flow(client, message, video=True)
+    await _play_flow(client, message, video=True, channel_mode=False)
 
 
-@app.on_message(filters.command(["cplay", "cvplay"], prefixes=P))
+@app.on_message(filters.command(["cplay"], prefixes=P))
 async def cplay_cmd(client, message: Message):
-    await _play_flow(client, message, video=False)
+    await _play_flow(client, message, video=False, channel_mode=True)
+
+
+@app.on_message(filters.command(["cvplay"], prefixes=P))
+async def cvplay_cmd(client, message: Message):
+    await _play_flow(client, message, video=True, channel_mode=True)
 
 
 @app.on_message(filters.command(["stop", "end"], prefixes=P))
 async def stop_cmd(client, message: Message):
     asyncio.create_task(_del(message))
-    txt = await vcmod.stop(message.chat.id)
-    await client.send_message(message.chat.id, f"⏹ {txt}")
+    # stop both current chat and linked channel if any
+    tid = await vcmod.resolve_channel_id(client, message.chat.id)
+    t1 = await vcmod.stop(message.chat.id)
+    t2 = ""
+    if tid != message.chat.id:
+        t2 = await vcmod.stop(tid)
+    await client.send_message(message.chat.id, f"⏹ {t1}" + (f"\n📢 {t2}" if t2 else ""))
 
 
 @app.on_message(filters.command(["skip"], prefixes=P))
@@ -455,7 +442,8 @@ async def queue_cmd(client, message: Message):
         return
     lines = [f"📋 <b>Queue</b> ({len(q)})"]
     for i, x in enumerate(q[:12], 1):
-        lines.append(f"{i}. {x.get('title', '?')}")
+        tag = "🎬" if x.get("video") else "🎵"
+        lines.append(f"{i}. {tag} {x.get('title', '?')}")
     await client.send_message(
         message.chat.id, "\n".join(lines), parse_mode=ParseMode.HTML
     )
@@ -479,17 +467,16 @@ async def leavevc_cmd(client, message: Message):
 async def musichelp_cmd(client, message: Message):
     await client.send_message(
         message.chat.id,
-        f"🎵 <b>Music (API)</b>\n"
-        f"<code>{P}play name/link</code>\n"
-        f"<code>{P}vplay</code> <code>{P}stop</code> <code>{P}skip</code>\n"
-        f"<code>{P}pause</code> <code>{P}resume</code> <code>{P}queue</code>\n"
-        f"Needs <b>MUSIC_API_URL</b> + <b>MUSIC_API_KEY</b> in .env\n"
-        f"yt-dlp disabled · VC stream only",
+        f"🎵 <b>Music help</b>\n"
+        f"<code>{P}play</code> audio · group VC\n"
+        f"<code>{P}vplay</code> <b>video</b> · group VC\n"
+        f"<code>{P}cplay</code> audio · <b>channel</b> VC\n"
+        f"<code>{P}cvplay</code> video · channel VC\n"
+        f"<code>{P}stop</code> <code>{P}skip</code> <code>{P}pause</code> <code>{P}resume</code>\n"
+        f"Needs MUSIC_API_URL + MUSIC_API_KEY",
         parse_mode=ParseMode.HTML,
     )
 
-
-# ── inline button callbacks ───────────────────────────────
 
 @app.on_callback_query(filters.regex(r"^m:(pause|resume|skip|stop|queue):"))
 async def music_cb(client, cq: CallbackQuery):
@@ -502,23 +489,13 @@ async def music_cb(client, cq: CallbackQuery):
         return
 
     if action == "pause":
-        txt = await vcmod.pause(chat_id)
-        await cq.answer(txt)
+        await cq.answer(await vcmod.pause(chat_id))
     elif action == "resume":
-        txt = await vcmod.resume(chat_id)
-        await cq.answer(txt)
+        await cq.answer(await vcmod.resume(chat_id))
     elif action == "skip":
-        txt = await vcmod.skip(chat_id)
-        await cq.answer(txt)
+        await cq.answer(await vcmod.skip(chat_id))
     elif action == "stop":
-        txt = await vcmod.stop(chat_id)
-        await cq.answer(txt)
-        try:
-            await cq.message.edit_caption(
-                (cq.message.caption or "") + "\n\n⏹ Stopped",
-            )
-        except Exception:
-            pass
+        await cq.answer(await vcmod.stop(chat_id))
     elif action == "queue":
         q = vcmod.QUEUES.get(chat_id) or []
         if not q:
@@ -526,5 +503,3 @@ async def music_cb(client, cq: CallbackQuery):
         else:
             preview = " | ".join(x.get("title", "?")[:20] for x in q[:5])
             await cq.answer(preview[:180], show_alert=True)
-    else:
-        await cq.answer("OK")

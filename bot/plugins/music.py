@@ -1,9 +1,7 @@
 """
-Music — download via API then play LOCAL file in VC (reliable audio).
-
-.env:
-  MUSIC_API_URL=...
-  MUSIC_API_KEY=...
+Music — yt-dlp download → local file → VC play.
+Bot never starts/ends group VC.
+If VC off → ask user to turn it on first.
 """
 from __future__ import annotations
 
@@ -11,9 +9,7 @@ import asyncio
 import re
 from pathlib import Path
 from typing import Any, Optional
-from urllib.parse import quote
 
-import aiohttp
 from pyrogram import filters
 from pyrogram.enums import ChatType, ParseMode
 from pyrogram.types import (
@@ -36,14 +32,6 @@ YT_ID_RE = re.compile(
 )
 URL_RE = re.compile(r"https?://\S+")
 ALLOWED = (ChatType.GROUP, ChatType.SUPERGROUP, ChatType.CHANNEL)
-
-
-def _api_base() -> str:
-    return (getattr(config, "MUSIC_API_URL", "") or "").rstrip("/")
-
-
-def _api_key() -> str:
-    return (getattr(config, "MUSIC_API_KEY", "") or "").strip()
 
 
 async def _del(message: Message, delay: float = 0.12):
@@ -92,108 +80,107 @@ def _caption(title, duration, requester, status, mode, qpos=None):
         f"👤 {requester}\n"
         f"📡 <b>{status}</b>{extra}\n"
         f"━━━━━━━━━━━━━━\n"
-        f"⚡ Local file → VC"
+        f"⚡ yt-dlp → local → VC"
     )
 
 
-async def api_media(query: str, video: bool = False) -> Optional[dict[str, Any]]:
-    base, key = _api_base(), _api_key()
-    if not base or not key:
-        return None
-    kind = "video" if video else "song"
-    q = quote(query, safe="")
-    paths = [
-        f"{base}/api/{kind}?query={q}&download=true&api={key}",
-        f"{base}/api/{kind}?query={q}&api={key}",
-        f"{base}/{kind}?query={q}&api={key}",
-        f"{base}/api/search?query={q}&api={key}",
-    ]
-    timeout = aiohttp.ClientTimeout(total=45)
-    headers = {"User-Agent": "Mozilla/5.0 YashiUserbot/2.1"}
-    async with aiohttp.ClientSession(timeout=timeout, headers=headers) as session:
-        for url in paths:
-            try:
-                async with session.get(url) as resp:
-                    if resp.status != 200:
-                        continue
-                    ctype = (resp.headers.get("Content-Type") or "").lower()
-                    if "json" not in ctype and "text" not in ctype:
-                        # direct media body
-                        return {
-                            "title": query[:80],
-                            "duration": "?",
-                            "thumb": None,
-                            "stream": str(resp.url),
-                            "direct_bytes": True,
-                        }
-                    data = await resp.json(content_type=None)
-            except Exception as e:
-                logger.debug("api %s: %s", url, e)
-                continue
-            if not isinstance(data, dict):
-                continue
+async def yt_search(q: str) -> Optional[dict]:
+    try:
+        from youtube_search import YoutubeSearch
 
-            def pick(d, *keys):
-                if not isinstance(d, dict):
-                    return None
-                for k in keys:
-                    v = d.get(k)
-                    if v:
-                        return v
-                return None
-
-            nested = data.get("result") or data.get("data") or {}
-            stream = pick(
-                data, "stream", "link", "url", "download", "audio", "audio_url", "video"
-            ) or pick(nested, "stream", "link", "url", "download", "audio", "video")
-            title = (
-                pick(data, "title", "name")
-                or pick(nested, "title", "name")
-                or query[:80]
-            )
-            duration = str(
-                pick(data, "duration", "time") or pick(nested, "duration") or "?"
-            )
-            thumb = pick(data, "thumb", "thumbnail", "image", "cover") or pick(
-                nested, "thumb", "thumbnail"
-            )
-            vid = pick(data, "id", "video_id") or pick(nested, "id") or ""
-            results = data.get("results") or data.get("items") or []
-            if not stream and isinstance(results, list) and results:
-                first = results[0] if isinstance(results[0], dict) else {}
-                stream = pick(first, "stream", "url", "link", "download", "video")
-                title = pick(first, "title", "name") or title
-                duration = str(pick(first, "duration") or duration)
-                thumb = pick(first, "thumb", "thumbnail") or thumb
-                vid = pick(first, "id") or vid
-            if stream:
-                return {
-                    "title": str(title)[:120],
-                    "duration": duration,
-                    "thumb": thumb,
-                    "stream": stream,
-                    "id": str(vid),
-                }
+        items = await asyncio.to_thread(
+            lambda: YoutubeSearch(q, max_results=1).to_dict()
+        )
+        if items:
+            it = items[0]
+            vid = it.get("id") or ""
+            return {
+                "id": vid,
+                "title": it.get("title") or "Track",
+                "url": f"https://www.youtube.com/watch?v={vid}",
+                "duration": it.get("duration") or "?",
+                "thumb": f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg" if vid else None,
+            }
+    except Exception as e:
+        logger.warning("yt_search: %s", e)
     return None
 
 
-async def yt_thumb(video_id: str) -> Optional[str]:
-    if not video_id or len(str(video_id)) < 6:
-        return None
-    return f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"
-
-
-async def resolve_track(q: str, video: bool = False) -> Optional[dict]:
+async def resolve_track(q: str) -> Optional[dict]:
     if not q:
         return None
     m = YT_ID_RE.search(q)
-    vid = m.group(1) if m else None
-    track = await api_media(q, video=video)
-    if track:
-        if not track.get("thumb"):
-            track["thumb"] = await yt_thumb(vid or track.get("id") or "")
-        return track
-    return None
+    if m:
+        vid = m.group(1)
+        return {
+            "id": vid,
+            "title": f"YouTube {vid}",
+            "url": f"https://www.youtube.com/watch?v={vid}",
+            "duration": "?",
+            "thumb": f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
+        }
+    if q.startswith("http"):
+        return {"id": "url", "title": q[:50], "url": q, "duration": "?", "thumb": None}
+    return await yt_search(q)
+
+
+async def ytdlp_download(url: str, video: bool = False) -> Optional[Path]:
+    """Download with yt-dlp to local file (reliable for VC audio)."""
+    try:
+        import yt_dlp
+    except ImportError:
+        logger.error("yt-dlp not installed")
+        return None
+
+    outtmpl = str(DOWNLOAD_DIR / "%(id)s.%(ext)s")
+
+    def _run():
+        if video:
+            fmt = "best[height<=720][ext=mp4]/best[height<=720]/best"
+        else:
+            fmt = "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best"
+        opts = {
+            "format": fmt,
+            "outtmpl": outtmpl,
+            "quiet": True,
+            "no_warnings": True,
+            "noplaylist": True,
+            "nocheckcertificate": True,
+            "geo_bypass": True,
+            "default_search": "ytsearch",
+        }
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(url, download=True)
+            if not info:
+                return None
+            # playlist edge
+            if "entries" in info and info["entries"]:
+                info = info["entries"][0]
+            vid = info.get("id") or "x"
+            # requested downloads path
+            req = info.get("requested_downloads") or []
+            if req and req[0].get("filepath"):
+                p = Path(req[0]["filepath"])
+                if p.exists() and p.stat().st_size > 1000:
+                    return p
+            for ext in ("m4a", "webm", "mp3", "opus", "ogg", "mp4", "mkv"):
+                p = DOWNLOAD_DIR / f"{vid}.{ext}"
+                if p.exists() and p.stat().st_size > 1000:
+                    return p
+            # prepare_filename
+            try:
+                fn = Path(ydl.prepare_filename(info))
+                if fn.exists() and fn.stat().st_size > 1000:
+                    return fn
+            except Exception:
+                pass
+        return None
+
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(_run), timeout=180)
+    except Exception as e:
+        logger.warning("ytdlp_download: %s", e)
+        return None
 
 
 async def _target_chat_id(client, message: Message, channel_mode: bool) -> int:
@@ -202,46 +189,6 @@ async def _target_chat_id(client, message: Message, channel_mode: bool) -> int:
     if message.chat.type == ChatType.CHANNEL:
         return message.chat.id
     return await vcmod.resolve_channel_id(client, message.chat.id)
-
-
-async def download_to_file(url: str, name: str, video: bool = False) -> Optional[Path]:
-    """Download stream URL to disk — required for reliable VC audio."""
-    safe = re.sub(r"[^\w\-]+", "_", name)[:48] or "track"
-    ext = "mp4" if video else "m4a"
-    dest = DOWNLOAD_DIR / f"{safe}.{ext}"
-    # also try mp3 name
-    alt = DOWNLOAD_DIR / f"{safe}.mp3"
-
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0",
-        "Accept": "*/*",
-    }
-    try:
-        timeout = aiohttp.ClientTimeout(total=180)
-        async with aiohttp.ClientSession(timeout=timeout, headers=headers) as session:
-            async with session.get(url, allow_redirects=True) as resp:
-                if resp.status != 200:
-                    logger.warning("download status %s for %s", resp.status, url[:80])
-                    return None
-                # write streaming
-                size = 0
-                with open(dest, "wb") as f:
-                    async for chunk in resp.content.iter_chunked(64 * 1024):
-                        f.write(chunk)
-                        size += len(chunk)
-                if size < 5000:
-                    try:
-                        dest.unlink(missing_ok=True)
-                    except Exception:
-                        pass
-                    return None
-                logger.info("downloaded %s bytes → %s", size, dest)
-                return dest
-    except Exception as e:
-        logger.warning("download_to_file: %s", e)
-        if alt.exists() and alt.stat().st_size > 5000:
-            return alt
-        return None
 
 
 async def _send_card(client, chat_id, title, duration, thumb, status, mode, requester, ctrl_id, qpos=None):
@@ -263,24 +210,31 @@ async def _play_flow(client, message: Message, video: bool = False, channel_mode
     if not q:
         await client.send_message(
             message.chat.id,
-            f"🎵 <code>{P}play name</code> · <code>{P}vplay</code> · <code>{P}cplay</code>",
+            f"🎵 <code>{P}play song</code>\n"
+            f"Pehle group me <b>Voice Chat ON</b> karo, phir play.",
             parse_mode=ParseMode.HTML,
         )
         return
     if message.chat.type not in ALLOWED:
         await client.send_message(message.chat.id, "❌ Group / Channel only")
         return
-    if not _api_base() or not _api_key():
-        await client.send_message(
-            message.chat.id,
-            "❌ <b>MUSIC_API_URL</b> + <b>MUSIC_API_KEY</b> set karo",
-            parse_mode=ParseMode.HTML,
-        )
-        return
 
     target_id = await _target_chat_id(client, message, channel_mode)
     mode = "video" if video else "audio"
     req = message.from_user.mention if message.from_user else "User"
+
+    # ── VC must already be ON ──
+    open_ = await vcmod.vc_is_open(client, target_id)
+    if not open_ and target_id not in vcmod.JOINED:
+        await client.send_message(
+            message.chat.id,
+            "⚠️ <b>Voice Chat band hai</b>\n\n"
+            "1. Group me <b>Video Chat / Voice Chat START</b> karo\n"
+            "2. Phir <code>.play song name</code> likho\n\n"
+            "Bot khud VC on/off nahi karta — sirf join + play.",
+            parse_mode=ParseMode.HTML,
+        )
+        return
 
     status_msg = await client.send_message(
         message.chat.id,
@@ -288,8 +242,8 @@ async def _play_flow(client, message: Message, video: bool = False, channel_mode
         parse_mode=ParseMode.HTML,
     )
 
-    track = await resolve_track(q, video=video)
-    if not track or not track.get("stream"):
+    track = await resolve_track(q)
+    if not track:
         try:
             await status_msg.edit_text(f"❌ Not found\n<code>{q[:60]}</code>", parse_mode=ParseMode.HTML)
         except Exception:
@@ -299,21 +253,20 @@ async def _play_flow(client, message: Message, video: bool = False, channel_mode
     title = track.get("title") or q[:60]
     duration = str(track.get("duration") or "?")
     thumb = track.get("thumb")
-    stream_url = track["stream"]
+    url = track.get("url") or q
 
-    # QUEUE if already playing
+    # queue if busy
     if vcmod.is_playing(target_id):
-        # still download in background? queue URL/path after download
         try:
-            await status_msg.edit_text(f"📥 Queue me add…\n<b>{title[:60]}</b>", parse_mode=ParseMode.HTML)
+            await status_msg.edit_text(f"⬇️ Download for queue…\n<b>{title[:50]}</b>", parse_mode=ParseMode.HTML)
         except Exception:
             pass
-        path = await download_to_file(stream_url, track.get("id") or title, video=video)
+        path = await ytdlp_download(url, video=video)
         item = {
             "title": title,
             "path": str(path) if path else None,
-            "stream": stream_url,
-            "url": stream_url,
+            "stream": url,
+            "url": url,
             "video": video,
             "thumb": thumb,
         }
@@ -328,37 +281,48 @@ async def _play_flow(client, message: Message, video: bool = False, channel_mode
         )
         return
 
-    # Download FIRST (critical for audible play)
     try:
         await status_msg.edit_text(
-            f"⬇️ Downloading…\n<b>{title[:60]}</b>",
+            f"⬇️ yt-dlp download…\n<b>{title[:60]}</b>",
             parse_mode=ParseMode.HTML,
         )
     except Exception:
         pass
 
-    path = await download_to_file(stream_url, track.get("id") or title, video=video)
-
+    path = await ytdlp_download(url, video=video)
     if not path:
-        # last try: direct URL play
-        try:
-            await status_msg.edit_text("⚡ URL stream try…", parse_mode=ParseMode.HTML)
-        except Exception:
-            pass
-        ok, info = await vcmod.play_url(
-            client, target_id, stream_url, title=title, video=video, force=True
-        )
-    else:
         try:
             await status_msg.edit_text(
-                f"▶️ Playing in VC…\n<b>{title[:60]}</b>\n<code>{path.name}</code>",
+                "❌ Download fail (yt-dlp/ffmpeg)\n"
+                "Host pe <code>ffmpeg</code> + <code>yt-dlp</code> check karo.",
                 parse_mode=ParseMode.HTML,
             )
         except Exception:
             pass
-        ok, info = await vcmod.play_file(
-            client, target_id, path, title=title, video=video, force=True
+        return
+
+    try:
+        await status_msg.edit_text(
+            f"▶️ VC join + play…\n<code>{path.name}</code>",
+            parse_mode=ParseMode.HTML,
         )
+    except Exception:
+        pass
+
+    ok, info = await vcmod.play_file(
+        client, target_id, path, title=title, video=video, force=True
+    )
+
+    if not ok and info == "VC_NOT_OPEN":
+        try:
+            await status_msg.edit_text(
+                "⚠️ <b>Voice Chat band hai</b>\n"
+                "Pehle group me VC START karo, phir .play", 
+                parse_mode=ParseMode.HTML,
+            )
+        except Exception:
+            pass
+        return
 
     try:
         await status_msg.delete()
@@ -394,10 +358,8 @@ async def cvplay_cmd(client, message: Message):
 @app.on_message(filters.command(["stop", "end"], prefixes=P))
 async def stop_cmd(client, message: Message):
     asyncio.create_task(_del(message))
-    tid = await vcmod.resolve_channel_id(client, message.chat.id)
-    t1 = await vcmod.stop(message.chat.id)
-    t2 = await vcmod.stop(tid) if tid != message.chat.id else ""
-    await client.send_message(message.chat.id, f"⏹ {t1}" + (f"\n📢 {t2}" if t2 else ""))
+    # only leave stream — does not end group VC
+    await client.send_message(message.chat.id, f"⏹ {await vcmod.stop(message.chat.id)}")
 
 
 @app.on_message(filters.command(["skip"], prefixes=P))
@@ -438,21 +400,30 @@ async def queue_cmd(client, message: Message):
 async def joinvc_cmd(client, message: Message):
     asyncio.create_task(_del(message))
     ok, info = await vcmod.ensure_group_call(client, message.chat.id)
-    await client.send_message(message.chat.id, f"{'🟢' if ok else '🔴'} {info}")
+    if not ok:
+        await client.send_message(
+            message.chat.id,
+            "⚠️ VC band hai — pehle group me Voice Chat START karo.",
+        )
+        return
+    await client.send_message(message.chat.id, f"🟢 {info}")
 
 
 @app.on_message(filters.command(["leavevc"], prefixes=P))
 async def leavevc_cmd(client, message: Message):
     asyncio.create_task(_del(message))
-    await client.send_message(message.chat.id, f"🚪 {await vcmod.stop(message.chat.id)}")
+    await client.send_message(message.chat.id, f"🚪 {await vcmod.leave_only(message.chat.id)}")
 
 
 @app.on_message(filters.command(["musichelp", "mhelp"], prefixes=P))
 async def musichelp_cmd(client, message: Message):
     await client.send_message(
         message.chat.id,
-        f"🎵 <code>{P}play</code> download→VC\n"
-        f"Host needs <b>ffmpeg</b> installed",
+        f"🎵 <b>Music</b>\n"
+        f"1. Group me <b>VC ON</b> karo\n"
+        f"2. <code>{P}play song</code>\n"
+        f"Bot VC start/end nahi karta\n"
+        f"Download: yt-dlp + ffmpeg",
         parse_mode=ParseMode.HTML,
     )
 
@@ -476,6 +447,4 @@ async def music_cb(client, cq: CallbackQuery):
     elif action == "queue":
         n = len(vcmod.QUEUES.get(chat_id) or [])
         cur = vcmod._PLAYING.get(chat_id)
-        await cq.answer(
-            f"{(cur or {}).get('title', '—')[:40]} | {n} queued", show_alert=True
-        )
+        await cq.answer(f"{(cur or {}).get('title', '—')[:40]} | {n} queued", show_alert=True)
